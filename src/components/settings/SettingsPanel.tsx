@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useId, useRef } from 'react';
 import { useGraphStore } from '@/stores/graph-store';
 import { useUIStore } from '@/stores/ui-store';
 import {
@@ -13,16 +13,41 @@ import {
   ALL_GROK_VOICE_OPTIONS,
 } from '@/stores/settings-store';
 import type { VoiceOption, GrokVoiceOption, VoiceProvider } from '@/stores/settings-store';
-import { isByoAgentId, resolveDefaultModelForProvider, type Provider } from '@/stores/settings-store';
+import {
+  isByoAgentId,
+  resolveDefaultModelForProvider,
+  hasConfiguredApiKeys,
+  CHATGPT_AUTH_CHANGED_EVENT,
+  type Provider,
+} from '@/stores/settings-store';
 import { Switch } from '@/components/ui/switch';
 import { Button } from '@/components/ui/button';
-import { X, Eye, EyeOff, Bot, Type, GitBranch, Cog } from 'lucide-react';
+import { X, Eye, EyeOff, Bot, Type, GitBranch, Cog, ExternalLink, Loader2, LogOut, UserPlus } from 'lucide-react';
 import { electronAPI } from '@/lib/electron-api';
 import { BYO_AGENTS, BYO_AGENT_IDS, type ByoAgentId, type ByoAgentStatus } from '../../../shared/byo-agents';
+import {
+  CHATGPT_USAGE_URL,
+  EMPTY_CHATGPT_STATUS,
+  type ChatGptAccountSummary,
+  type ChatGptAuthStatus,
+  type ChatGptModelInfo,
+} from '../../../shared/chatgpt-auth';
 import { useVaultStore } from '@/stores/vault-store';
 
+function ChatGptLogo({ className = 'size-4' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className={className}>
+      <path d="M22.282 9.821a5.985 5.985 0 0 0-.516-4.91 6.046 6.046 0 0 0-6.51-2.9A6.065 6.065 0 0 0 4.981 4.18a5.985 5.985 0 0 0-3.998 2.9 6.046 6.046 0 0 0 .743 7.097 5.98 5.98 0 0 0 .51 4.911 6.051 6.051 0 0 0 6.515 2.9A5.985 5.985 0 0 0 13.26 24a6.056 6.056 0 0 0 5.772-4.206 5.99 5.99 0 0 0 3.997-2.9 6.056 6.056 0 0 0-.747-7.073zM13.26 22.43a4.476 4.476 0 0 1-2.876-1.04l.141-.081 4.779-2.758a.795.795 0 0 0 .392-.681v-6.737l2.02 1.168a.071.071 0 0 1 .038.052v5.583a4.504 4.504 0 0 1-4.494 4.494zM3.6 18.304a4.47 4.47 0 0 1-.535-3.014l.142.085 4.783 2.759a.771.771 0 0 0 .78 0l5.843-3.369v2.332a.08.08 0 0 1-.033.062L9.74 19.95a4.5 4.5 0 0 1-6.14-1.646zM2.34 7.896a4.485 4.485 0 0 1 2.366-1.973V11.6a.766.766 0 0 0 .388.676l5.815 3.355-2.02 1.168a.076.076 0 0 1-.071 0l-4.83-2.786A4.504 4.504 0 0 1 2.34 7.872zm16.597 3.855l-5.833-3.387L15.119 7.2a.076.076 0 0 1 .071 0l4.83 2.791a4.494 4.494 0 0 1-.676 8.105v-5.678a.79.79 0 0 0-.407-.667zm2.01-3.023l-.141-.085-4.774-2.782a.776.776 0 0 0-.785 0L9.409 9.23V6.897a.066.066 0 0 1 .028-.061l4.83-2.787a4.5 4.5 0 0 1 6.68 4.66zm-12.64 4.135l-2.02-1.164a.08.08 0 0 1-.038-.057V6.075a4.5 4.5 0 0 1 7.375-3.453l-.142.08L8.704 5.46a.795.795 0 0 0-.393.681zm1.097-2.365l2.602-1.5 2.607 1.5v2.999l-2.597 1.5-2.607-1.5z" />
+    </svg>
+  );
+}
+
+function formatChatGptAccountLabel(account: ChatGptAccountSummary): string {
+  return account.email || account.name || account.clientId.slice(0, 12);
+}
+
 // ---------------------------------------------------------------------------
-// Shared row components — bigger text, more breathing room
+// Shared row components — accessible labels + focus-visible rings
 // ---------------------------------------------------------------------------
 
 function SliderRow({
@@ -40,22 +65,26 @@ function SliderRow({
   step: number;
   onChange: (v: number) => void;
 }) {
+  const id = useId();
   return (
     <div className="flex flex-col gap-2">
       <div className="flex justify-between items-center">
-        <span className="text-sm text-zinc-300">{label}</span>
+        <label htmlFor={id} className="text-sm text-zinc-300">
+          {label}
+        </label>
         <span className="text-sm tabular-nums text-zinc-100 font-medium">
           {step >= 1 ? value.toFixed(0) : value.toFixed(step < 0.1 ? 2 : 1)}
         </span>
       </div>
       <input
+        id={id}
         type="range"
         min={min}
         max={max}
         step={step}
         value={value}
         onChange={(e) => onChange(parseFloat(e.target.value))}
-        className="w-full h-1.5 appearance-none rounded-full cursor-pointer accent-[#6366f1]"
+        className="w-full h-1.5 appearance-none rounded-full cursor-pointer accent-[#6366f1] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
         style={{ background: 'rgba(255,255,255,0.1)' }}
       />
     </div>
@@ -71,10 +100,13 @@ function ToggleRow({
   checked: boolean;
   onChange: (v: boolean) => void;
 }) {
+  const id = useId();
   return (
     <div className="flex justify-between items-center py-2">
-      <span className="text-sm text-zinc-300">{label}</span>
-      <Switch aria-label={label} checked={checked} onCheckedChange={onChange} />
+      <label htmlFor={id} className="text-sm text-zinc-300 cursor-pointer">
+        {label}
+      </label>
+      <Switch id={id} aria-label={label} checked={checked} onCheckedChange={onChange} />
     </div>
   );
 }
@@ -101,17 +133,21 @@ function ApiKeyInput({
   onChange: (v: string) => void;
 }) {
   const [visible, setVisible] = useState(false);
+  const id = useId();
 
   return (
     <div className="flex flex-col gap-1.5">
-      <span className="text-sm text-zinc-400">{label}</span>
+      <label htmlFor={id} className="text-sm text-zinc-400">
+        {label}
+      </label>
       <div className="flex items-center gap-2">
         <input
+          id={id}
           type={visible ? 'text' : 'password'}
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder={`Enter ${label} API key`}
-          className="flex-1 text-sm rounded-lg px-4 py-3 bg-white/[0.05] border border-white/[0.1] text-zinc-100 placeholder:text-zinc-600 outline-none focus:border-[#6366f1]/60 focus:ring-1 focus:ring-[#6366f1]/20 transition-all"
+          className="flex-1 text-sm rounded-lg px-4 py-3 bg-white/[0.05] border border-white/[0.1] text-zinc-100 placeholder:text-zinc-600 focus-visible:outline-none focus-visible:border-[#6366f1]/60 focus-visible:ring-1 focus-visible:ring-ring transition-all"
         />
         <button
           type="button"
@@ -119,7 +155,7 @@ function ApiKeyInput({
           aria-label={visible ? `Hide ${label} API key` : `Show ${label} API key`}
           aria-pressed={visible}
           title={visible ? 'Hide key' : 'Show key'}
-          className="flex items-center justify-center size-9 rounded-lg text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.06] transition-colors"
+          className="flex items-center justify-center size-9 rounded-lg text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.06] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
         >
           {visible ? <EyeOff aria-hidden="true" className="size-4" /> : <Eye aria-hidden="true" className="size-4" />}
         </button>
@@ -196,16 +232,18 @@ function AgentSignInCard({
       <div className="flex items-start justify-between gap-3">
         <div>
           <h4 className="text-sm font-medium text-zinc-100">{def.label}</h4>
-          <p className="text-xs text-zinc-500 mt-1">{def.installHint}</p>
+          {status && !status.installed && (
+            <p className="text-xs text-zinc-500 mt-1">{def.installHint}</p>
+          )}
         </div>
         <span className={`text-xs font-medium whitespace-nowrap ${tone.className}`}>{tone.label}</span>
       </div>
       {status?.detail && (
         <p className="text-xs text-zinc-500 font-mono break-words">{status.detail}</p>
       )}
-      <p className="text-xs text-zinc-600">
-        Terminal command: <span className="font-mono text-zinc-400">{def.loginCommand}</span>
-      </p>
+      {!status?.signedIn && (
+        <p className="text-xs text-zinc-500 font-mono">{def.loginCommand}</p>
+      )}
       <div className="flex items-center gap-2">
         <Button
           variant="ghost"
@@ -247,7 +285,7 @@ function ModelChecklist({
             type="checkbox"
             checked={enabledModels.includes(m)}
             onChange={() => onToggle(m)}
-            className="rounded border-white/20 bg-white/[0.04] accent-[#6366f1] size-4"
+            className="rounded border-white/20 bg-white/[0.04] accent-[#6366f1] size-4 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
           />
           <span className="text-sm text-zinc-300 group-hover:text-zinc-100 transition-colors">
             {MODEL_LABELS[m] || m}
@@ -263,26 +301,62 @@ function ModelChecklist({
 // Styled input wrapper
 // ---------------------------------------------------------------------------
 const inputClass =
-  'w-full text-sm rounded-lg px-4 py-3 bg-white/[0.05] border border-white/[0.1] text-zinc-100 placeholder:text-zinc-600 outline-none focus:border-[#6366f1]/60 focus:ring-1 focus:ring-[#6366f1]/20 transition-all';
+  'w-full text-sm rounded-lg px-4 py-3 bg-white/[0.05] border border-white/[0.1] text-zinc-100 placeholder:text-zinc-600 focus-visible:outline-none focus-visible:border-[#6366f1]/60 focus-visible:ring-1 focus-visible:ring-ring transition-all';
 
 const selectClass =
-  'w-full text-sm rounded-lg px-4 py-3 bg-white/[0.05] border border-white/[0.1] text-zinc-100 outline-none focus:border-[#6366f1]/60 cursor-pointer appearance-none';
+  'w-full text-sm rounded-lg px-4 py-3 bg-white/[0.05] border border-white/[0.1] text-zinc-100 focus-visible:outline-none focus-visible:border-[#6366f1]/60 focus-visible:ring-1 focus-visible:ring-ring cursor-pointer appearance-none';
 
 // ---------------------------------------------------------------------------
 // SettingsPanel (full-screen overlay)
 // ---------------------------------------------------------------------------
 
 export function SettingsPanel() {
-  const { settings: graphSettings, updateSettings: updateGraphSettings } = useGraphStore();
-  const { toggleSettings, editorLightMode, toggleEditorTheme } = useUIStore();
-  const { settings, loadSettings, updateSettings, setApiKey, toggleModel } = useSettingsStore();
+  // Granular selectors so unrelated store updates (e.g. graph zoom) never re-render Settings
+  const graphSettings = useGraphStore((s) => s.settings);
+  const updateGraphSettings = useGraphStore((s) => s.updateSettings);
+  const toggleSettings = useUIStore((s) => s.toggleSettings);
+  const editorLightMode = useUIStore((s) => s.editorLightMode);
+  const toggleEditorTheme = useUIStore((s) => s.toggleEditorTheme);
+  const settings = useSettingsStore((s) => s.settings);
+  const loadSettings = useSettingsStore((s) => s.loadSettings);
+  const updateSettings = useSettingsStore((s) => s.updateSettings);
+  const setApiKey = useSettingsStore((s) => s.setApiKey);
+  const toggleModel = useSettingsStore((s) => s.toggleModel);
   const vaultName = useVaultStore((s) => s.vaultName);
+
   const [activeSection, setActiveSection] = useState<Section>('ai');
   const [vaultPath, setVaultPath] = useState<string>('');
   const [apiKeysSavedAt, setApiKeysSavedAt] = useState<number | null>(null);
   const [byoStatuses, setByoStatuses] = useState<Partial<Record<ByoAgentId, ByoAgentStatus>>>({});
   const [byoBusy, setByoBusy] = useState(false);
   const [byoMessage, setByoMessage] = useState<string | null>(null);
+  const [chatgptStatus, setChatgptStatus] = useState<ChatGptAuthStatus>(EMPTY_CHATGPT_STATUS);
+  const [chatgptModels, setChatgptModels] = useState<ChatGptModelInfo[]>([]);
+  const [chatgptSigningIn, setChatgptSigningIn] = useState(false);
+  const [chatgptBusy, setChatgptBusy] = useState(false);
+  const [chatgptNotice, setChatgptNotice] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
+
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const chatgptAccountSelectId = useId();
+  const ollamaEndpointId = useId();
+  const defaultProviderId = useId();
+  const defaultModelId = useId();
+  const systemPromptId = useId();
+  const voiceProviderId = useId();
+  const voiceSelectId = useId();
+  const lineColorId = useId();
+  const startupBehaviorId = useId();
+
+  // Focus dialog controls on open and restore previous focus on close
+  useEffect(() => {
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    closeButtonRef.current?.focus();
+    return () => {
+      if (previousFocus && previousFocus.isConnected) {
+        previousFocus.focus();
+      }
+    };
+  }, []);
 
   useEffect(() => {
     loadSettings();
@@ -302,10 +376,146 @@ export function SettingsPanel() {
     }
   }, []);
 
+  const refreshChatGptStatus = useCallback(async () => {
+    try {
+      const status = await electronAPI.getChatGptStatus();
+      setChatgptStatus(status);
+      if (status.signedIn && status.planUsageEnabled) {
+        const models = await electronAPI.listChatGptModels();
+        setChatgptModels(models);
+      } else {
+        setChatgptModels([]);
+      }
+    } catch (error) {
+      setChatgptNotice({
+        tone: 'error',
+        text: error instanceof Error ? error.message : 'Could not check ChatGPT sign-in.',
+      });
+    }
+  }, []);
+
   useEffect(() => {
     if (activeSection !== 'ai') return;
     void refreshByoStatuses();
-  }, [activeSection, refreshByoStatuses]);
+    void refreshChatGptStatus();
+  }, [activeSection, refreshByoStatuses, refreshChatGptStatus]);
+
+  useEffect(() => {
+    const handleAuthChanged = () => {
+      void refreshChatGptStatus();
+    };
+    window.addEventListener(CHATGPT_AUTH_CHANGED_EVENT, handleAuthChanged);
+    return () => window.removeEventListener(CHATGPT_AUTH_CHANGED_EVENT, handleAuthChanged);
+  }, [refreshChatGptStatus]);
+
+  const handleChatGptSignIn = async (clientId?: string) => {
+    setChatgptSigningIn(true);
+    setChatgptNotice(null);
+    try {
+      const res = await electronAPI.signInWithChatGpt(clientId ? { clientId } : undefined);
+      setChatgptStatus(res.status);
+      if (res.ok) {
+        const models =
+          res.models && res.models.length > 0
+            ? res.models
+            : res.status.planUsageEnabled
+              ? await electronAPI.listChatGptModels()
+              : [];
+        setChatgptModels(models);
+        if (res.status.planUsageEnabled) {
+          const currentSettings = useSettingsStore.getState().settings;
+          if (!hasConfiguredApiKeys(currentSettings)) {
+            updateSettings({
+              defaultProvider: 'chatgpt',
+              defaultModel: models[0]?.slug ?? '',
+            });
+            setChatgptNotice({ tone: 'success', text: 'Signed in. Default provider set to ChatGPT.' });
+          } else {
+            setChatgptNotice({ tone: 'success', text: 'Signed in with ChatGPT.' });
+          }
+        } else {
+          setChatgptNotice({
+            tone: 'error',
+            text: res.status.detail || 'Signed in, but ChatGPT plan usage is not enabled on this account.',
+          });
+        }
+        window.dispatchEvent(new CustomEvent(CHATGPT_AUTH_CHANGED_EVENT));
+      } else {
+        setChatgptNotice({ tone: 'error', text: res.error || 'ChatGPT sign-in failed.' });
+      }
+    } catch (error) {
+      setChatgptNotice({
+        tone: 'error',
+        text: error instanceof Error ? error.message : 'ChatGPT sign-in failed.',
+      });
+    } finally {
+      setChatgptSigningIn(false);
+    }
+  };
+
+  const handleChatGptSignOut = async (clientId?: string) => {
+    setChatgptBusy(true);
+    setChatgptNotice(null);
+    try {
+      const res = await electronAPI.signOutChatGpt(clientId);
+      setChatgptStatus(res.status);
+      if (res.status.signedIn && res.status.planUsageEnabled) {
+        const models = await electronAPI.listChatGptModels();
+        setChatgptModels(models);
+      } else {
+        setChatgptModels([]);
+        const currentSettings = useSettingsStore.getState().settings;
+        if (currentSettings.defaultProvider === 'chatgpt') {
+          updateSettings({
+            defaultProvider: 'anthropic',
+            defaultModel: resolveDefaultModelForProvider(currentSettings, 'anthropic'),
+          });
+        }
+      }
+      if (!res.ok && res.detail) {
+        setChatgptNotice({ tone: 'error', text: res.detail });
+      }
+      window.dispatchEvent(new CustomEvent(CHATGPT_AUTH_CHANGED_EVENT));
+    } catch (error) {
+      setChatgptNotice({
+        tone: 'error',
+        text: error instanceof Error ? error.message : 'Sign-out failed.',
+      });
+    } finally {
+      setChatgptBusy(false);
+    }
+  };
+
+  const handleChatGptSwitchAccount = async (clientId: string) => {
+    setChatgptBusy(true);
+    setChatgptNotice(null);
+    try {
+      const next = await electronAPI.switchChatGptAccount(clientId);
+      setChatgptStatus(next);
+      if (next.signedIn && next.planUsageEnabled) {
+        const models = await electronAPI.listChatGptModels();
+        setChatgptModels(models);
+        const currentSettings = useSettingsStore.getState().settings;
+        if (
+          currentSettings.defaultProvider === 'chatgpt' &&
+          models.length > 0 &&
+          !models.some((m) => m.slug === currentSettings.defaultModel)
+        ) {
+          updateSettings({ defaultModel: models[0].slug });
+        }
+      } else {
+        setChatgptModels([]);
+      }
+      window.dispatchEvent(new CustomEvent(CHATGPT_AUTH_CHANGED_EVENT));
+    } catch (error) {
+      setChatgptNotice({
+        tone: 'error',
+        text: error instanceof Error ? error.message : 'Could not switch ChatGPT account.',
+      });
+    } finally {
+      setChatgptBusy(false);
+    }
+  };
 
   const handleByoSignIn = async (id: ByoAgentId) => {
     setByoBusy(true);
@@ -377,7 +587,11 @@ export function SettingsPanel() {
     });
   };
 
+  const showChatGptProvider =
+    (chatgptStatus.signedIn && chatgptStatus.planUsageEnabled) || settings.defaultProvider === 'chatgpt';
+
   const providerOptions: { value: Provider; label: string }[] = [
+    ...(showChatGptProvider ? [{ value: 'chatgpt' as const, label: 'ChatGPT' }] : []),
     { value: 'codex', label: 'Codex (signed-in CLI)' },
     { value: 'grok-cli', label: 'Grok CLI (signed-in CLI)' },
     { value: 'claude', label: 'Claude (signed-in CLI)' },
@@ -388,13 +602,21 @@ export function SettingsPanel() {
     { value: 'xai', label: 'xAI' },
   ];
 
-  const defaultProviderModels =
-    settings.defaultProvider === 'ollama' || isByoAgentId(settings.defaultProvider)
-      ? []
-      : settings.enabledModels[settings.defaultProvider] || [];
+  const defaultProviderModels: { value: string; label: string }[] =
+    settings.defaultProvider === 'chatgpt'
+      ? chatgptModels.map((m) => ({ value: m.slug, label: m.displayName }))
+      : settings.defaultProvider === 'ollama' || isByoAgentId(settings.defaultProvider)
+        ? []
+        : (settings.enabledModels[settings.defaultProvider] || []).map((m) => ({
+            value: m,
+            label: MODEL_LABELS[m] || m,
+          }));
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="settings-dialog-title"
       className="fixed inset-0 z-[200] flex"
       style={{ backgroundColor: '#08080c' }}
     >
@@ -408,18 +630,22 @@ export function SettingsPanel() {
       >
         {/* Title — well below macOS traffic lights */}
         <div className="pr-4 mb-8" style={{ marginTop: 52 }}>
-          <h1 className="text-lg font-semibold text-zinc-100 tracking-tight">Settings</h1>
+          <h1 id="settings-dialog-title" className="text-lg font-semibold text-zinc-100 tracking-tight">
+            Settings
+          </h1>
         </div>
 
-        <nav className="flex-1 pr-3 space-y-1">
+        <nav aria-label="Settings sections" className="flex-1 pr-3 space-y-1">
           {SECTIONS.map((s) => {
             const Icon = s.icon;
             const active = activeSection === s.id;
             return (
               <button
                 key={s.id}
+                type="button"
+                aria-current={active ? 'page' : undefined}
                 onClick={() => setActiveSection(s.id)}
-                className={`flex items-center gap-3 w-full px-4 py-2.5 rounded-xl text-[13px] font-medium transition-all duration-150 cursor-pointer ${
+                className={`flex items-center gap-3 w-full px-4 py-2.5 rounded-xl text-[13px] font-medium transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring ${
                   active
                     ? 'bg-white/[0.1] text-zinc-100 shadow-sm'
                     : 'text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.04]'
@@ -444,13 +670,15 @@ export function SettingsPanel() {
             {SECTIONS.find((s) => s.id === activeSection)?.label}
           </h2>
           <Button
+            ref={closeButtonRef}
             variant="ghost"
             size="icon-xs"
             onClick={toggleSettings}
             title="Close settings (Esc)"
+            aria-label="Close settings"
             className="titlebar-no-drag text-zinc-500 hover:text-zinc-100 size-8"
           >
-            <X className="size-5" />
+            <X className="size-5" aria-hidden="true" />
           </Button>
         </div>
 
@@ -460,14 +688,184 @@ export function SettingsPanel() {
             {/* ============ AI & Models ============ */}
             {activeSection === 'ai' && (
               <>
+                {/* ChatGPT (Sign in with ChatGPT) */}
+                <div>
+                  <SectionHeader>ChatGPT</SectionHeader>
+                  <div className="rounded-xl border border-white/[0.1] bg-white/[0.03] px-5 py-4 space-y-4">
+                    {chatgptStatus.signedIn ? (
+                      <>
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span
+                              className="inline-block size-2 rounded-full bg-emerald-400 shrink-0"
+                              aria-hidden="true"
+                            />
+                            <ChatGptLogo className="size-4 text-zinc-100 shrink-0" />
+                            <span className="text-sm font-medium text-zinc-100 truncate">
+                              {chatgptStatus.activeAccount
+                                ? formatChatGptAccountLabel(chatgptStatus.activeAccount)
+                                : 'ChatGPT account'}
+                            </span>
+                          </div>
+                          {chatgptStatus.planUsageEnabled ? (
+                            <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/25 whitespace-nowrap shrink-0">
+                              ChatGPT plan active
+                            </span>
+                          ) : (
+                            <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/25 whitespace-nowrap shrink-0">
+                              Identity only
+                            </span>
+                          )}
+                        </div>
+
+                        {!chatgptStatus.planUsageEnabled && (
+                          <p role="alert" className="text-xs text-amber-300/90">
+                            {chatgptStatus.detail ||
+                              'This account is signed in without ChatGPT plan usage access. Sign in again to grant plan access.'}
+                          </p>
+                        )}
+
+                        {chatgptStatus.accounts.length > 1 && (
+                          <div className="flex flex-col gap-1.5">
+                            <label htmlFor={chatgptAccountSelectId} className="text-xs text-zinc-400">
+                              Active account
+                            </label>
+                            <select
+                              id={chatgptAccountSelectId}
+                              value={chatgptStatus.activeClientId ?? ''}
+                              disabled={chatgptBusy || chatgptSigningIn}
+                              onChange={(e) => void handleChatGptSwitchAccount(e.target.value)}
+                              className="w-full text-xs rounded-lg px-3 py-2 bg-white/[0.05] border border-white/[0.1] text-zinc-100 focus-visible:outline-none focus-visible:border-[#6366f1]/60 focus-visible:ring-1 focus-visible:ring-ring cursor-pointer"
+                            >
+                              {chatgptStatus.accounts.map((acc) => (
+                                <option key={acc.clientId} value={acc.clientId}>
+                                  {formatChatGptAccountLabel(acc)}
+                                  {acc.signedIn ? '' : ' (signed out)'}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={chatgptBusy || chatgptSigningIn}
+                            onClick={() => void electronAPI.openExternal(CHATGPT_USAGE_URL)}
+                            className="text-xs px-3 py-1.5 rounded-lg border border-white/[0.1] text-zinc-200 hover:bg-white/[0.06]"
+                          >
+                            Manage usage
+                            <ExternalLink className="size-3" aria-hidden="true" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={chatgptBusy || chatgptSigningIn}
+                            onClick={() => void handleChatGptSignIn()}
+                            className="text-xs px-3 py-1.5 rounded-lg border border-white/[0.1] text-zinc-200 hover:bg-white/[0.06]"
+                          >
+                            {chatgptSigningIn ? (
+                              <>
+                                <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                                Waiting for browser…
+                              </>
+                            ) : (
+                              <>
+                                <UserPlus className="size-3" aria-hidden="true" />
+                                Add account
+                              </>
+                            )}
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={chatgptBusy || chatgptSigningIn}
+                            onClick={() => void handleChatGptSignOut(chatgptStatus.activeClientId ?? undefined)}
+                            className="text-xs px-3 py-1.5 rounded-lg border border-white/[0.1] text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06]"
+                          >
+                            <LogOut className="size-3" aria-hidden="true" />
+                            Sign out
+                          </Button>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="flex flex-wrap items-center gap-3">
+                          <button
+                            type="button"
+                            disabled={chatgptSigningIn || chatgptBusy}
+                            onClick={() =>
+                              void handleChatGptSignIn(
+                                chatgptStatus.accounts.length > 0
+                                  ? (chatgptStatus.activeClientId ?? chatgptStatus.accounts[0].clientId)
+                                  : undefined,
+                              )
+                            }
+                            className="inline-flex items-center justify-center gap-2.5 px-4 py-2.5 rounded-lg text-sm font-medium bg-white text-zinc-950 hover:bg-zinc-200 active:bg-zinc-300 disabled:opacity-60 disabled:pointer-events-none transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            {chatgptSigningIn ? (
+                              <>
+                                <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                                Waiting for browser…
+                              </>
+                            ) : (
+                              <>
+                                <ChatGptLogo className="size-4" />
+                                Continue with ChatGPT
+                              </>
+                            )}
+                          </button>
+
+                          {chatgptStatus.accounts.length > 0 && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              disabled={chatgptSigningIn || chatgptBusy}
+                              onClick={() => void handleChatGptSignIn()}
+                              className="text-xs px-3 py-2 rounded-lg border border-white/[0.1] text-zinc-300 hover:bg-white/[0.06]"
+                            >
+                              Use another account
+                            </Button>
+                          )}
+                        </div>
+
+                        {chatgptStatus.accounts.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            {chatgptStatus.accounts.map((acc) => (
+                              <button
+                                key={acc.clientId}
+                                type="button"
+                                disabled={chatgptSigningIn || chatgptBusy}
+                                onClick={() => void handleChatGptSignIn(acc.clientId)}
+                                aria-label={`Sign in again as ${formatChatGptAccountLabel(acc)}`}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs text-zinc-300 bg-white/[0.05] border border-white/[0.1] hover:bg-white/[0.1] hover:text-zinc-100 disabled:opacity-50 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                              >
+                                <ChatGptLogo className="size-3 text-zinc-400" />
+                                <span className="max-w-[200px] truncate">{formatChatGptAccountLabel(acc)}</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    )}
+
+                    {chatgptNotice && (
+                      <p
+                        role={chatgptNotice.tone === 'error' ? 'alert' : 'status'}
+                        className={`text-xs ${chatgptNotice.tone === 'error' ? 'text-red-400' : 'text-emerald-400'}`}
+                      >
+                        {chatgptNotice.text}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="border-t border-white/[0.04]" />
+
                 {/* Bring-your-own agents */}
                 <div>
                   <SectionHeader>Bring your own agent</SectionHeader>
-                  <p className="text-sm text-zinc-500 mb-5 -mt-2">
-                    Sign in with the Codex, Grok CLI, or Claude account already on this machine.
-                    Traces does not store those logins. If a CLI is missing or logged out, chat
-                    stops for that agent. It does not fall back to an API key.
-                  </p>
                   <div className="space-y-3">
                     {BYO_AGENT_IDS.map((id) => (
                       <AgentSignInCard
@@ -481,7 +879,7 @@ export function SettingsPanel() {
                     ))}
                   </div>
                   {byoMessage && (
-                    <p className="text-xs text-zinc-400 mt-3">{byoMessage}</p>
+                    <p role="status" className="text-xs text-zinc-400 mt-3">{byoMessage}</p>
                   )}
                 </div>
 
@@ -492,7 +890,7 @@ export function SettingsPanel() {
                   <div className="flex items-center gap-3 mb-4">
                     <SectionHeader>API Keys</SectionHeader>
                     {apiKeysSavedAt != null && (
-                      <span className="text-xs text-emerald-400 font-medium">Saved</span>
+                      <span role="status" className="text-xs text-emerald-400 font-medium">Saved</span>
                     )}
                   </div>
                   <div className="space-y-4">
@@ -526,8 +924,11 @@ export function SettingsPanel() {
                 <div>
                   <SectionHeader>Ollama</SectionHeader>
                   <div className="flex flex-col gap-1.5">
-                    <span className="text-sm text-zinc-400">Endpoint URL</span>
+                    <label htmlFor={ollamaEndpointId} className="text-sm text-zinc-400">
+                      Endpoint URL
+                    </label>
                     <input
+                      id={ollamaEndpointId}
                       type="text"
                       value={settings.ollamaEndpoint}
                       onChange={(e) => updateSettings({ ollamaEndpoint: e.target.value })}
@@ -543,9 +944,6 @@ export function SettingsPanel() {
                 {/* Enabled models per provider */}
                 <div>
                   <SectionHeader>Enabled Models</SectionHeader>
-                  <p className="text-sm text-zinc-500 mb-5 -mt-2">
-                    Toggle which models appear in the chat model picker.
-                  </p>
                   <div className="space-y-6">
                     <div>
                       <h4 className="text-sm font-medium text-zinc-200 mb-3">Anthropic</h4>
@@ -590,14 +988,17 @@ export function SettingsPanel() {
                   <SectionHeader>Defaults</SectionHeader>
                   <div className="space-y-4">
                     <div className="flex flex-col gap-1.5">
-                      <span className="text-sm text-zinc-400">Default Provider</span>
+                      <label htmlFor={defaultProviderId} className="text-sm text-zinc-400">
+                        Default Provider
+                      </label>
                       <select
+                        id={defaultProviderId}
                         value={settings.defaultProvider}
                         onChange={(e) => {
                           const next = e.target.value as Provider;
                           updateSettings({
                             defaultProvider: next,
-                            defaultModel: resolveDefaultModelForProvider(settings, next),
+                            defaultModel: resolveDefaultModelForProvider(settings, next, chatgptModels),
                           });
                         }}
                         className={selectClass}
@@ -612,15 +1013,18 @@ export function SettingsPanel() {
 
                     {settings.defaultProvider !== 'ollama' && defaultProviderModels.length > 0 && (
                       <div className="flex flex-col gap-1.5">
-                        <span className="text-sm text-zinc-400">Default Model</span>
+                        <label htmlFor={defaultModelId} className="text-sm text-zinc-400">
+                          Default Model
+                        </label>
                         <select
+                          id={defaultModelId}
                           value={settings.defaultModel}
                           onChange={(e) => updateSettings({ defaultModel: e.target.value })}
                           className={selectClass}
                         >
                           {defaultProviderModels.map((m) => (
-                            <option key={m} value={m}>
-                              {MODEL_LABELS[m] || m}
+                            <option key={m.value} value={m.value}>
+                              {m.label}
                             </option>
                           ))}
                         </select>
@@ -628,6 +1032,7 @@ export function SettingsPanel() {
                     )}
 
                     {settings.defaultProvider !== 'ollama' &&
+                      settings.defaultProvider !== 'chatgpt' &&
                       !isByoAgentId(settings.defaultProvider) &&
                       defaultProviderModels.length === 0 && (
                         <p role="alert" className="text-sm text-amber-300/90">
@@ -645,15 +1050,16 @@ export function SettingsPanel() {
                 <div>
                   <SectionHeader>System Prompt</SectionHeader>
                   <div className="flex flex-col gap-1.5">
-                    <span className="text-sm text-zinc-500">
-                      Added to the start of every chat
-                    </span>
+                    <label htmlFor={systemPromptId} className="sr-only">
+                      System Prompt
+                    </label>
                     <textarea
+                      id={systemPromptId}
                       value={settings.customSystemPrompt}
                       onChange={(e) => updateSettings({ customSystemPrompt: e.target.value })}
                       placeholder="e.g. Always respond in French..."
                       rows={4}
-                      className="w-full text-sm rounded-lg px-4 py-3 bg-white/[0.05] border border-white/[0.1] text-zinc-100 placeholder:text-zinc-600 outline-none focus:border-[#6366f1]/60 focus:ring-1 focus:ring-[#6366f1]/20 transition-all resize-y leading-relaxed"
+                      className="w-full text-sm rounded-lg px-4 py-3 bg-white/[0.05] border border-white/[0.1] text-zinc-100 placeholder:text-zinc-600 focus-visible:outline-none focus-visible:border-[#6366f1]/60 focus-visible:ring-1 focus-visible:ring-ring transition-all resize-y leading-relaxed"
                     />
                   </div>
                 </div>
@@ -664,15 +1070,13 @@ export function SettingsPanel() {
                 {/* Voice settings */}
                 <div>
                   <SectionHeader>Voice</SectionHeader>
-                  <p className="text-sm text-zinc-500 mb-5 -mt-2">
-                    {settings.voice.voiceProvider === 'grok'
-                      ? 'Requires an xAI API key. Uses the Grok Realtime API.'
-                      : 'Requires an OpenAI API key. Uses the Realtime API.'}
-                  </p>
                   <div className="space-y-5">
                     <div className="flex flex-col gap-1.5">
-                      <span className="text-sm text-zinc-400">Provider</span>
+                      <label htmlFor={voiceProviderId} className="text-sm text-zinc-400">
+                        Provider
+                      </label>
                       <select
+                        id={voiceProviderId}
                         value={settings.voice.voiceProvider}
                         onChange={(e) =>
                           updateSettings({
@@ -688,8 +1092,11 @@ export function SettingsPanel() {
 
                     {settings.voice.voiceProvider === 'openai' ? (
                       <div className="flex flex-col gap-1.5">
-                        <span className="text-sm text-zinc-400">Voice</span>
+                        <label htmlFor={voiceSelectId} className="text-sm text-zinc-400">
+                          Voice
+                        </label>
                         <select
+                          id={voiceSelectId}
                           value={settings.voice.voice}
                           onChange={(e) =>
                             updateSettings({
@@ -707,8 +1114,11 @@ export function SettingsPanel() {
                       </div>
                     ) : (
                       <div className="flex flex-col gap-1.5">
-                        <span className="text-sm text-zinc-400">Voice</span>
+                        <label htmlFor={voiceSelectId} className="text-sm text-zinc-400">
+                          Voice
+                        </label>
                         <select
+                          id={voiceSelectId}
                           value={settings.voice.grokVoice}
                           onChange={(e) =>
                             updateSettings({
@@ -788,7 +1198,7 @@ export function SettingsPanel() {
                     min={0.5}
                     max={4.0}
                     step={0.1}
-                      onChange={(v) => persistGraph({ nodeSize: v })}
+                    onChange={(v) => persistGraph({ nodeSize: v })}
                   />
                   <ToggleRow
                     label="Show Labels"
@@ -817,15 +1227,18 @@ export function SettingsPanel() {
                     onChange={(v) => persistGraph({ rotateSpeed: v })}
                   />
                   <div className="flex justify-between items-center py-2">
-                    <span className="text-sm text-zinc-300">Line Color</span>
+                    <label htmlFor={lineColorId} className="text-sm text-zinc-300">
+                      Line Color
+                    </label>
                     <input
+                      id={lineColorId}
                       type="color"
                       value={graphSettings.lineColor || '#7b8cb3'}
                       onInput={(e) =>
                         persistGraph({ lineColor: (e.target as HTMLInputElement).value })
                       }
                       onChange={(e) => persistGraph({ lineColor: e.target.value })}
-                      className="w-8 h-6 border border-white/10 rounded-md cursor-pointer p-0 bg-transparent"
+                      className="w-8 h-6 border border-white/10 rounded-md cursor-pointer p-0 bg-transparent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                     />
                   </div>
                   <ToggleRow
@@ -833,10 +1246,6 @@ export function SettingsPanel() {
                     checked={graphSettings.lowPowerMode}
                     onChange={(v) => persistGraph({ lowPowerMode: v })}
                   />
-                  <p className="text-xs leading-relaxed text-zinc-500">
-                    Reduces background and post-processing work, simplifies terrain,
-                    and skips particle edge attraction.
-                  </p>
                 </div>
               </div>
             )}
@@ -872,8 +1281,11 @@ export function SettingsPanel() {
                   <SectionHeader>Startup</SectionHeader>
                   <div className="space-y-4">
                     <div className="flex flex-col gap-1.5">
-                      <span className="text-sm text-zinc-400">On Launch</span>
+                      <label htmlFor={startupBehaviorId} className="text-sm text-zinc-400">
+                        On Launch
+                      </label>
                       <select
+                        id={startupBehaviorId}
                         value={settings.startupBehavior}
                         onChange={(e) =>
                           updateSettings({

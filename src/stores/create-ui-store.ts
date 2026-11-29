@@ -40,7 +40,10 @@ export interface UIState {
   toggleSettings: () => void;
 }
 
-export function createUIStore(onEditorThemeChange?: (editorLightMode: boolean) => void) {
+export function createUIStore(
+  onEditorThemeChange?: (editorLightMode: boolean) => void,
+  onChatClose?: () => void,
+) {
   return create<UIState>((set) => ({
     sidebarWidth: 240,
     editorWidth: 500,
@@ -69,8 +72,17 @@ export function createUIStore(onEditorThemeChange?: (editorLightMode: boolean) =
       })),
     clearFocusSearch: () => set({ pendingSearchFocus: false }),
     setEditorWidth: (w) => set({ editorWidth: w }),
-    toggleChat: () => set((s) => ({ chatOpen: !s.chatOpen })),
-    setChatOpen: (v) => set({ chatOpen: v }),
+    toggleChat: () =>
+      set((s) => {
+        const nextOpen = !s.chatOpen;
+        if (!nextOpen) onChatClose?.();
+        return { chatOpen: nextOpen };
+      }),
+    setChatOpen: (v) =>
+      set((s) => {
+        if (s.chatOpen && !v) onChatClose?.();
+        return { chatOpen: v };
+      }),
     setChatWidth: (w) => set({ chatWidth: w }),
     toggleGraphFullscreen: () =>
       set((s) => ({ graphFullscreen: !s.graphFullscreen })),

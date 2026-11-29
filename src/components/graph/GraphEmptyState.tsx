@@ -21,20 +21,15 @@ export function GraphEmptyState() {
         role="status"
         className="pointer-events-auto flex flex-col items-center gap-4 rounded-2xl border border-white/[0.08] bg-[rgba(5,5,16,0.72)] px-6 py-5 text-center shadow-lg backdrop-blur-md titlebar-no-drag"
       >
-        <div className="space-y-1">
-          <div className="text-[15px] font-medium tracking-tight text-foreground">No notes yet</div>
-          <div className="text-[13px] text-muted-foreground/80 leading-relaxed">
-            Create a note or open a folder to see your graph.
-          </div>
-        </div>
+        <div className="text-[15px] font-medium tracking-tight text-foreground">No notes yet</div>
         <div className="flex items-center gap-2">
-          <Button variant="cta" onClick={handleNewNote} className="justify-center">
-            <Plus className="size-3.5" />
-            <span className="leading-none">New Note</span>
+          <Button type="button" variant="default" size="sm" onClick={handleNewNote}>
+            <Plus aria-hidden="true" className="size-3.5" />
+            <span>New Note</span>
           </Button>
-          <Button variant="outline" onClick={openFolder} className="justify-center">
-            <FolderOpen className="size-3.5" />
-            <span className="leading-none">Open Folder</span>
+          <Button type="button" variant="outline" size="sm" onClick={openFolder}>
+            <FolderOpen aria-hidden="true" className="size-3.5" />
+            <span>Open Folder</span>
           </Button>
         </div>
       </div>

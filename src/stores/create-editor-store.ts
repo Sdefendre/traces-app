@@ -32,6 +32,17 @@ export function pathToId(p: string) {
   return encodeURIComponent(normalizeRelativePath(p));
 }
 
+function createStableTabId(normalizedPath: string, tabs: EditorTab[]): string {
+  const base = pathToId(normalizedPath);
+  const used = new Set(tabs.map((t) => t.id));
+  if (!used.has(base)) return base;
+  let suffix = 2;
+  while (used.has(`${base}#${suffix}`)) {
+    suffix += 1;
+  }
+  return `${base}#${suffix}`;
+}
+
 function nameFromPath(p: string) {
   return basenameWithoutExt(p);
 }
@@ -73,20 +84,21 @@ export function createEditorStore(deps: EditorStoreDeps) {
 
     openFile: async (path) => {
       const normalizedPath = normalizeRelativePath(path);
-      const id = pathToId(normalizedPath);
-      const existing = get().tabs.find((t) => t.id === id);
+      const existing = get().tabs.find((t) => t.path === normalizedPath);
       if (existing) {
-        set({ activeTabId: id });
+        set({ activeTabId: existing.id });
         return;
       }
 
       try {
         const content = await deps.readFile(normalizedPath);
         // A second open can finish while this read is still in flight.
-        if (get().tabs.some((t) => t.id === id)) {
-          set({ activeTabId: id });
+        const concurrent = get().tabs.find((t) => t.path === normalizedPath);
+        if (concurrent) {
+          set({ activeTabId: concurrent.id });
           return;
         }
+        const id = createStableTabId(normalizedPath, get().tabs);
         const tab: EditorTab = {
           id,
           path: normalizedPath,
@@ -125,7 +137,7 @@ export function createEditorStore(deps: EditorStoreDeps) {
           await deps.writeFile(savedPath, snapshot);
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
-          console.error('Failed to save tab on close:', tab.path, err);
+          console.error('Failed to save tab on close:', savedPath, err);
           set((state) => ({
             tabs: state.tabs.map((t) =>
               t.id === id ? { ...t, saveError: message } : t
@@ -135,7 +147,7 @@ export function createEditorStore(deps: EditorStoreDeps) {
           return false;
         }
         const current = get().tabs.find((t) => t.id === id);
-        // Typing landed while the save was in flight. Keep the tab open with the newer text.
+        // Typing or rename landed while the save was in flight. Keep the tab open with the newer state.
         if (current && (current.content !== snapshot || current.path !== savedPath)) {
           return false;
         }
@@ -174,7 +186,13 @@ export function createEditorStore(deps: EditorStoreDeps) {
         await deps.writeFile(savedPath, snapshot);
         markCleanIfUnchanged(set, get, id, savedPath, snapshot);
       } catch (err) {
-        console.error('Failed to save tab:', tab.path, err);
+        const message = err instanceof Error ? err.message : String(err);
+        console.error('Failed to save tab:', savedPath, err);
+        set((state) => ({
+          tabs: state.tabs.map((t) =>
+            t.id === id ? { ...t, saveError: message } : t
+          ),
+        }));
         throw err;
       }
     },
@@ -190,7 +208,13 @@ export function createEditorStore(deps: EditorStoreDeps) {
           markCleanIfUnchanged(set, get, tab.id, savedPath, snapshot);
         } catch (err) {
           ok = false;
-          console.error('Failed to save tab:', tab.path, err);
+          const message = err instanceof Error ? err.message : String(err);
+          console.error('Failed to save tab:', savedPath, err);
+          set((state) => ({
+            tabs: state.tabs.map((t) =>
+              t.id === tab.id ? { ...t, saveError: message } : t
+            ),
+          }));
         }
       }
       return ok;
@@ -204,32 +228,33 @@ export function createEditorStore(deps: EditorStoreDeps) {
     renameTab: (oldPath, newPath) => {
       const normalizedOld = normalizeRelativePath(oldPath);
       const normalizedNew = normalizeRelativePath(newPath);
-      const oldId = pathToId(normalizedOld);
-      const newId = pathToId(normalizedNew);
+      // Keep tab.id immutable across renames so CodeMirror does not remount
+      // and drop cursor position / undo history.
       set((state) => ({
         tabs: state.tabs.map((t) =>
-          t.id === oldId
-            ? { ...t, id: newId, path: normalizedNew, name: nameFromPath(normalizedNew), saveError: null }
+          t.path === normalizedOld
+            ? { ...t, path: normalizedNew, name: nameFromPath(normalizedNew), saveError: null }
             : t
         ),
-        activeTabId: state.activeTabId === oldId ? newId : state.activeTabId,
       }));
     },
 
     reloadTab: async (path) => {
       const normalizedPath = normalizeRelativePath(path);
-      const id = pathToId(normalizedPath);
-      const existing = get().tabs.find((t) => t.id === id);
+      const existing = get().tabs.find((t) => t.path === normalizedPath);
       if (!existing || existing.isDirty) return;
+      const targetId = existing.id;
       const baseline = existing.content;
       try {
         const content = await deps.readFile(normalizedPath);
-        const current = get().tabs.find((t) => t.id === id);
-        // The user typed while the disk read was in flight. Keep their text.
-        if (!current || current.isDirty || current.content !== baseline) return;
+        const current = get().tabs.find((t) => t.id === targetId);
+        // The user typed or renamed the note while the disk read was in flight. Keep their state.
+        if (!current || current.path !== normalizedPath || current.isDirty || current.content !== baseline) {
+          return;
+        }
         set((state) => ({
           tabs: state.tabs.map((t) =>
-            t.id === id ? { ...t, content, isDirty: false, saveError: null } : t
+            t.id === targetId ? { ...t, content, isDirty: false, saveError: null } : t
           ),
         }));
       } catch {

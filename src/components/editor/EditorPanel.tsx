@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useEditorStore } from '@/stores/editor-store';
 import { useVaultStore } from '@/stores/vault-store';
 import { useUIStore } from '@/stores/ui-store';
@@ -18,10 +18,28 @@ import { ChevronLeft, X, Sun, Moon, Plus, Eye, EyeOff, MessageCircle } from 'luc
 export function EditorPanel() {
   const { tabs, activeTabId, openFile, closeTab } = useEditorStore();
   const { activeFile, refreshFiles, setActiveFile } = useVaultStore();
-  const { editorLightMode, toggleEditorTheme, toggleEditorCollapsed, previewMode, togglePreview, chatOpen, setChatOpen } = useUIStore();
+  const {
+    editorLightMode,
+    toggleEditorTheme,
+    toggleEditorCollapsed,
+    previewMode,
+    togglePreview,
+    chatOpen,
+    setChatOpen,
+  } = useUIStore();
   const activeTab = tabs.find((t) => t.id === activeTabId);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState('');
+  const activeTabRef = useRef<HTMLDivElement | null>(null);
+
+  // Scroll the newly activated tab into view so opening many tabs never hides it off-screen.
+  useEffect(() => {
+    activeTabRef.current?.scrollIntoView({
+      behavior: 'auto',
+      block: 'nearest',
+      inline: 'nearest',
+    });
+  }, [activeTabId, tabs.length]);
 
   const handleCloseTab = useCallback(
     async (tab: { id: string; saveError?: string | null }) => {
@@ -32,9 +50,20 @@ export function EditorPanel() {
       if (!closed) {
         // Save-on-close failed: tab stays open; focus it so the error indicator is visible.
         useEditorStore.setState({ activeTabId: tab.id });
+        return;
       }
+      const nextTab = useEditorStore.getState().getActiveTab();
+      setActiveFile(nextTab?.path ?? null);
     },
-    [closeTab]
+    [closeTab, setActiveFile]
+  );
+
+  const handleActivateTab = useCallback(
+    (tab: { id: string; path: string }) => {
+      useEditorStore.setState({ activeTabId: tab.id });
+      setActiveFile(tab.path);
+    },
+    [setActiveFile]
   );
 
   // Editor-specific colors based on light/dark mode
@@ -42,6 +71,16 @@ export function EditorPanel() {
   const editorText = editorLightMode ? '#09090b' : 'var(--text)';
   const editorSecondary = editorLightMode ? '#71717a' : 'var(--text-secondary)';
   const editorBorder = editorLightMode ? '#e4e4e7' : 'var(--border)';
+
+  const actionPillClass = editorLightMode
+    ? 'bg-zinc-100/90 border border-zinc-200/80 shadow-sm text-zinc-600'
+    : 'glass';
+  const actionBtnClass = editorLightMode
+    ? 'text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/70 transition-colors'
+    : 'text-muted-foreground hover:text-foreground transition-colors';
+  const dividerClass = editorLightMode
+    ? 'w-px h-4 bg-zinc-300/80 mx-0.5'
+    : 'w-px h-4 bg-white/10 mx-0.5';
 
   const noteStats = useMemo(() => computeNoteStats(activeTab?.content ?? ''), [activeTab?.content]);
 
@@ -101,7 +140,7 @@ export function EditorPanel() {
       setNewName('');
       return;
     }
-    const title = noteTitleFromName(newName);
+    const title = noteTitleFromName(newName).replace(/[<>:"/\\|?*]/g, '').trim();
     if (!title) {
       setCreating(false);
       setNewName('');
@@ -123,66 +162,110 @@ export function EditorPanel() {
 
   if (!activeTab) {
     return (
-      <div className="flex flex-col h-full">
-        {/* Header */}
-        <div className="flex items-center justify-end pl-5 pr-10 pt-12 pb-2 relative z-[60] titlebar-drag" style={{ borderBottom: '1px solid var(--border)' }}>
-          <span className="text-sm text-muted-foreground absolute left-1/2 -translate-x-1/2 font-medium">Notes</span>
-          <div className="flex items-center gap-0.5 rounded-xl px-1.5 py-1 glass titlebar-no-drag">
+      <div
+        className="flex flex-col h-full"
+        style={{ backgroundColor: editorBg, color: editorText, transition: 'background-color 0.3s, color 0.3s' }}
+      >
+        {/* Header — 92px total (pt-12 + 44px bar) aligned with Files and Chat */}
+        <div
+          className="flex items-center justify-end h-[92px] pt-12 pl-5 pr-6 shrink-0 relative z-[60] titlebar-drag"
+          style={{ borderBottom: `1px solid ${editorBorder}` }}
+        >
+          <span
+            className="text-sm font-medium absolute left-1/2 -translate-x-1/2 pointer-events-none"
+            style={{ color: editorSecondary }}
+          >
+            Notes
+          </span>
+          <div className={`flex items-center gap-0.5 rounded-xl px-1.5 py-1 titlebar-no-drag ${actionPillClass}`}>
             {!chatOpen && (
-              <Button variant="ghost" size="icon-sm" onClick={() => setChatOpen(true)} title="Open AI Chat" className="text-muted-foreground hover:text-foreground transition-colors">
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                onClick={() => setChatOpen(true)}
+                title="Open AI Chat"
+                aria-label="Open AI Chat"
+                className={actionBtnClass}
+              >
                 <MessageCircle className="size-3.5" />
               </Button>
             )}
-            <Button variant="ghost" size="icon-sm" onClick={() => setCreating(true)} title="New note" className="text-muted-foreground hover:text-foreground transition-colors">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              onClick={() => setCreating(true)}
+              title="New note"
+              aria-label="New note"
+              className={actionBtnClass}
+            >
               <Plus className="size-3.5" />
             </Button>
-            <div className="w-px h-4 bg-white/10 mx-0.5" />
-            <Button variant="ghost" size="icon-sm" onClick={toggleEditorCollapsed} title="Collapse notes" className="text-muted-foreground hover:text-foreground transition-colors">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              onClick={toggleEditorTheme}
+              title={editorLightMode ? 'Switch to dark editor' : 'Switch to light editor'}
+              aria-label={editorLightMode ? 'Switch to dark editor' : 'Switch to light editor'}
+              className={actionBtnClass}
+            >
+              {editorLightMode ? <Moon className="size-3.5" /> : <Sun className="size-3.5" />}
+            </Button>
+            <div className={dividerClass} />
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              onClick={toggleEditorCollapsed}
+              title="Collapse notes"
+              aria-label="Collapse notes"
+              className={actionBtnClass}
+            >
               <ChevronLeft className="size-3.5" />
             </Button>
           </div>
         </div>
+
         <div className="flex-1 flex items-center justify-center px-4">
           {creating ? (
             <div className="w-full max-w-[240px]">
               <input
                 type="text"
+                aria-label="New note name"
                 placeholder="Note name..."
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') handleCreateNote();
-                  if (e.key === 'Escape') { setCreating(false); setNewName(''); }
+                  if (e.key === 'Enter') void handleCreateNote();
+                  if (e.key === 'Escape') {
+                    setCreating(false);
+                    setNewName('');
+                  }
                 }}
                 autoFocus
-                className="w-full px-3 py-2 text-sm rounded-lg placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-[rgba(35,131,226,0.2)]"
+                className="w-full px-3 py-2 text-sm rounded-lg placeholder:text-zinc-500 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                 style={{
-                  backgroundColor: 'rgba(255,255,255,0.04)',
-                  border: '1px solid var(--border)',
-                  color: 'var(--text)',
+                  backgroundColor: editorLightMode ? '#f4f4f5' : 'rgba(255,255,255,0.04)',
+                  border: `1px solid ${editorBorder}`,
+                  color: editorText,
                 }}
               />
-              <p className="text-[11px] text-muted-foreground mt-2 text-center">Press Enter to create, Esc to cancel</p>
             </div>
           ) : (
-            <div className="text-center flex flex-col items-center gap-6 max-w-[260px]">
-              <div className="space-y-2">
-                <div className="text-[15px] font-medium tracking-tight" style={{ color: 'var(--text)' }}>
-                  No note selected
-                </div>
-                <div className="text-[13px] text-muted-foreground/70 leading-relaxed">
-                  Pick a note from the sidebar or create a new one
-                </div>
+            <div className="text-center flex flex-col items-center gap-4 max-w-[240px]">
+              <div className="text-[15px] font-medium tracking-tight" style={{ color: editorText }}>
+                No note selected
               </div>
               <Button
-                variant="cta"
+                variant={editorLightMode ? 'outline' : 'secondary'}
+                size="sm"
                 onClick={() => setCreating(true)}
-                className="group justify-center"
+                className={
+                  editorLightMode
+                    ? 'h-9 px-4 rounded-lg border-zinc-300 bg-white text-zinc-900 hover:bg-zinc-100'
+                    : 'h-9 px-4 rounded-lg'
+                }
               >
-                <span className="flex shrink-0 items-center justify-center size-7 rounded-lg bg-gradient-to-br from-[rgba(35,131,226,0.22)] to-[rgba(155,89,182,0.18)] border border-white/[0.06] transition-all duration-300 group-hover:from-[rgba(35,131,226,0.38)] group-hover:to-[rgba(155,89,182,0.28)] group-hover:border-white/[0.1]">
-                  <Plus className="size-3.5 text-white/90 transition-transform duration-300 group-hover:rotate-90" />
-                </span>
-                <span className="leading-none">New Note</span>
+                <Plus className="size-3.5" />
+                <span>New Note</span>
               </Button>
             </div>
           )}
@@ -192,44 +275,65 @@ export function EditorPanel() {
   }
 
   return (
-    <div className="flex flex-col h-full" style={{ backgroundColor: editorBg, color: editorText, transition: 'background-color 0.3s, color 0.3s' }}>
-      {/* Unified Tab Bar + Actions */}
+    <div
+      className="flex flex-col h-full"
+      style={{ backgroundColor: editorBg, color: editorText, transition: 'background-color 0.3s, color 0.3s' }}
+    >
+      {/* Unified Tab Bar + Actions — 92px total (pt-12 + 44px bar) aligned with Files and Chat */}
       <div
-        className="flex items-end justify-between pt-12 pr-6 pl-5 relative z-[60] titlebar-drag"
+        className="flex items-end justify-between h-[92px] pt-12 pr-6 pl-5 shrink-0 relative z-[60] titlebar-drag"
         style={{ borderBottom: `1px solid ${editorBorder}` }}
       >
-        <div className="flex items-center h-[34px] overflow-x-auto hide-scrollbar flex-1">
+        <div
+          role="tablist"
+          aria-label="Open notes"
+          className="flex items-center h-[38px] overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden flex-1 min-w-0"
+        >
           {tabs.map((tab) => {
             const isActiveTab = tab.id === activeTabId;
             return (
               <div
                 key={tab.id}
-                className={`group flex items-center gap-1.5 px-3 h-full text-sm cursor-pointer transition-colors titlebar-no-drag ${
-                  !isActiveTab ? 'hover:bg-accent/50' : ''
+                ref={isActiveTab ? activeTabRef : undefined}
+                role="tab"
+                aria-selected={isActiveTab}
+                tabIndex={0}
+                className={`group flex items-center gap-1.5 px-3 h-full shrink-0 text-sm cursor-pointer transition-colors titlebar-no-drag focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset ${
+                  !isActiveTab
+                    ? editorLightMode
+                      ? 'hover:bg-zinc-100'
+                      : 'hover:bg-accent/50'
+                    : ''
                 }`}
                 style={{
                   color: isActiveTab ? editorText : editorSecondary,
                   borderBottom: isActiveTab ? `2px solid ${editorText}` : '2px solid transparent',
                   fontWeight: isActiveTab ? 500 : 400,
                 }}
-                onClick={() => {
-                  useEditorStore.getState().openFile(tab.path);
-                  useVaultStore.getState().setActiveFile(tab.path);
+                onClick={() => handleActivateTab(tab)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    handleActivateTab(tab);
+                  }
                 }}
               >
                 {(tab.isDirty || tab.saveError) && (
                   <span
                     className="w-1.5 h-1.5 rounded-full flex-shrink-0"
                     style={{ backgroundColor: tab.saveError ? '#f97316' : editorSecondary }}
-                    title={tab.saveError ?? undefined}
+                    title={tab.saveError ?? 'Unsaved changes'}
                   />
                 )}
                 <span className="truncate max-w-[120px]">{tab.name}</span>
                 <Button
                   variant="ghost"
                   size="icon-xs"
-                  className="ml-0.5 opacity-0 group-hover:opacity-100 transition-opacity size-4"
-                  style={{ color: editorLightMode ? '#a1a1aa' : 'var(--text-dim)' }}
+                  className={`ml-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 transition-opacity size-4 ${
+                    editorLightMode
+                      ? 'text-zinc-400 hover:bg-zinc-200/80 hover:text-zinc-900'
+                      : 'text-[var(--text-dim)] hover:bg-accent/50 hover:text-foreground'
+                  }`}
                   onClick={async (e) => {
                     e.stopPropagation();
                     await handleCloseTab(tab);
@@ -239,6 +343,11 @@ export function EditorPanel() {
                       ? `Discard unsaved changes (${tab.saveError})`
                       : 'Close tab'
                   }
+                  aria-label={
+                    tab.saveError
+                      ? `Discard unsaved changes for ${tab.name}`
+                      : `Close ${tab.name}`
+                  }
                 >
                   <X className="size-2.5" />
                 </Button>
@@ -247,14 +356,15 @@ export function EditorPanel() {
           })}
         </div>
 
-        <div className="flex items-center gap-0.5 rounded-xl px-1.5 py-1 mb-1.5 ml-4 glass titlebar-no-drag flex-shrink-0">
+        <div className={`flex items-center gap-0.5 rounded-xl px-1.5 py-1 mb-1 ml-4 titlebar-no-drag flex-shrink-0 ${actionPillClass}`}>
           {!chatOpen && (
             <Button
               variant="ghost"
               size="icon-sm"
               onClick={() => setChatOpen(true)}
               title="Open AI Chat"
-              className="text-muted-foreground hover:text-foreground transition-colors"
+              aria-label="Open AI Chat"
+              className={actionBtnClass}
             >
               <MessageCircle className="size-3.5" />
             </Button>
@@ -264,7 +374,8 @@ export function EditorPanel() {
             size="icon-sm"
             onClick={togglePreview}
             title={previewMode ? 'Switch to editor' : 'Switch to preview'}
-            className="text-muted-foreground hover:text-foreground transition-colors"
+            aria-label={previewMode ? 'Switch to editor' : 'Switch to preview'}
+            className={actionBtnClass}
           >
             {previewMode ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
           </Button>
@@ -273,17 +384,19 @@ export function EditorPanel() {
             size="icon-sm"
             onClick={toggleEditorTheme}
             title={editorLightMode ? 'Switch to dark editor' : 'Switch to light editor'}
-            className="text-muted-foreground hover:text-foreground transition-colors"
+            aria-label={editorLightMode ? 'Switch to dark editor' : 'Switch to light editor'}
+            className={actionBtnClass}
           >
             {editorLightMode ? <Moon className="size-3.5" /> : <Sun className="size-3.5" />}
           </Button>
-          <div className="w-px h-4 bg-white/10 mx-0.5" />
+          <div className={dividerClass} />
           <Button
             variant="ghost"
             size="icon-sm"
             onClick={toggleEditorCollapsed}
             title="Collapse notes"
-            className="text-muted-foreground hover:text-foreground transition-colors"
+            aria-label="Collapse notes"
+            className={actionBtnClass}
           >
             <ChevronLeft className="size-3.5" />
           </Button>

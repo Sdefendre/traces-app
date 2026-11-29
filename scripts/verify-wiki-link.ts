@@ -80,6 +80,39 @@ assert.equal(
   'Ambiguous names open the first candidate instead of creating a third note'
 );
 
+// Disambiguated folder/note paths must resolve exact path (with or without .md, case-insensitively)
+// and must NOT fall back to bare basename matching when the requested folder does not exist.
+const disambigFiles = ['Projects/Overview.md', 'Concepts/Overview.md', 'Projects/Unique.md'];
+assert.deepEqual(resolveNotePath(disambigFiles, 'Projects/Overview'), {
+  path: 'Projects/Overview.md',
+  candidates: ['Projects/Overview.md'],
+});
+assert.deepEqual(resolveNotePath(disambigFiles, 'Concepts/Overview'), {
+  path: 'Concepts/Overview.md',
+  candidates: ['Concepts/Overview.md'],
+});
+assert.deepEqual(resolveNotePath(disambigFiles, './concepts/overview'), {
+  path: 'Concepts/Overview.md',
+  candidates: ['Concepts/Overview.md'],
+});
+assert.deepEqual(resolveNotePath(disambigFiles, 'Projects\\Overview.md'), {
+  path: 'Projects/Overview.md',
+  candidates: ['Projects/Overview.md'],
+});
+assert.deepEqual(resolveNotePath(disambigFiles, 'WrongFolder/Unique'), {
+  path: null,
+  candidates: [],
+});
+assert.equal(
+  resolveWikiLinkPath(disambigFiles, 'Projects/Overview|Proj Overview'),
+  'Projects/Overview.md'
+);
+assert.equal(
+  resolveWikiLinkPath(disambigFiles, 'WrongFolder/Unique'),
+  null,
+  'Explicit folder path with non-existent folder must not fall back to bare basename'
+);
+
 assert.equal(sanitizeNoteTitle('Missing Note'), 'Missing Note');
 assert.equal(sanitizeNoteTitle('Bad:/name?|alias text'), 'Badname');
 assert.equal(sanitizeNoteTitle('***'), '', 'a title made only of illegal characters is rejected');

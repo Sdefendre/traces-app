@@ -25,6 +25,23 @@ const READ_RETRY_COUNT = 2;
 
 export { resetVaultFileCache };
 
+export type VaultChangeEvent = 'add' | 'change' | 'unlink';
+
+/**
+ * Coalesce rapid watcher events for the same path within a debounce window.
+ * A 'change' immediately following an 'add' must preserve 'add' so the new
+ * file is still added to knownFiles when the batch flushes.
+ */
+export function mergePendingEvent(
+  previous: VaultChangeEvent | undefined,
+  next: VaultChangeEvent
+): VaultChangeEvent {
+  if (previous === 'add' && next === 'change') {
+    return 'add';
+  }
+  return next;
+}
+
 /**
  * Ignore dot-prefixed entries and IGNORE_DIRS inside the vault, without
  * matching ancestor directories above the vault root (e.g. ~/.notes or ~/Google-Drive/Notes).
@@ -92,14 +109,15 @@ async function applyPendingChanges(gen: number): Promise<boolean> {
       continue;
     }
 
-    if (evt === 'add' && !knownFiles.includes(rel)) {
+    const wasKnown = knownFiles.includes(rel);
+    if ((evt === 'add' || evt === 'change') && !wasKnown) {
       knownFiles.push(rel);
     }
 
     const content = await readFileWithRetry(rel);
     if (content !== null) {
       contentCache.set(rel, content);
-    } else if (evt === 'add') {
+    } else if (evt === 'add' || !wasKnown) {
       contentCache.delete(rel);
       knownFiles = knownFiles.filter((f) => f !== rel);
     } else {
@@ -188,7 +206,7 @@ export async function startVaultWatcher(
 
     const relative = toRelativeVaultPath(resolvedRoot, filePath);
     win.webContents.send('vault:fileChange', eventType, relative);
-    pendingChanges.set(relative, eventType);
+    pendingChanges.set(relative, mergePendingEvent(pendingChanges.get(relative), eventType));
     scheduleGraphRebuild();
   };
 

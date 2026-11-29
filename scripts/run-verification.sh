@@ -2,7 +2,7 @@
 # Runs plan.md verification steps literally; artifacts go to $SCRATCH.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-SCRATCH="${SCRATCH:-/var/folders/f0/sgw9jtdj00z349p4skdvkjtw0000gn/T/grok-goal-11bf01a8a052/implementer}"
+SCRATCH="${SCRATCH:-${TMPDIR:-/tmp}/traces-verify}"
 cd "$ROOT"
 mkdir -p "$SCRATCH"
 rm -f "$SCRATCH"/tsc.log "$SCRATCH"/tsc2.log "$SCRATCH"/build.log "$SCRATCH"/build2.log \

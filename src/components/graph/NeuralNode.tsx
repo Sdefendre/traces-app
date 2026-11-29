@@ -5,10 +5,14 @@ import { useRef, useState, useMemo, useEffect } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { Html } from '@react-three/drei';
 import * as THREE from 'three';
-import type { GraphNode, NodeCategory } from '@/types';
+import type { GraphNode } from '@/types';
 import type { NodePosition } from './useForceGraph';
-import { CATEGORY_COLORS } from '@/types';
+import { getCategoryColor } from '@/types';
 import { useGraphStore } from '@/stores/graph-store';
+
+const SHARED_SPHERE_GEOMETRY = new THREE.SphereGeometry(1, 32, 32);
+const SHARED_RING_GEOMETRY = new THREE.RingGeometry(1.3, 1.5, 32);
+const WHITE = new THREE.Color('#ffffff');
 
 interface NeuralNodeProps {
   node: GraphNode;
@@ -23,15 +27,17 @@ export function NeuralNode({ node, getPositions, isConnected, onSelect, nodeSize
   const groupRef = useRef<THREE.Group>(null);
   const meshRef = useRef<THREE.Mesh>(null);
   const ringRef = useRef<THREE.Mesh>(null);
+  const scaleRef = useRef(1);
   const [hovered, setHovered] = useState(false);
-  const { hoveredNode, setHoveredNode } = useGraphStore();
+  const isHoveredNode = useGraphStore((s) => s.hoveredNode === node.id);
+  const setHoveredNode = useGraphStore((s) => s.setHoveredNode);
 
-  const categoryColor = CATEGORY_COLORS[node.category as NodeCategory] || CATEGORY_COLORS.archive;
+  const categoryColor = getCategoryColor(node.category);
   const catColor = useMemo(() => new THREE.Color(categoryColor), [categoryColor]);
   // Slightly lighter version for the ring
-  const ringColor = useMemo(() => new THREE.Color(categoryColor).lerp(new THREE.Color('#ffffff'), 0.3), [categoryColor]);
+  const ringColor = useMemo(() => new THREE.Color(categoryColor).lerp(WHITE, 0.3), [categoryColor]);
 
-  const isHighlighted = hoveredNode === node.id || isConnected;
+  const isHighlighted = isHoveredNode || isConnected;
 
   const targetScale = hovered ? 1.3 : isHighlighted ? 1.1 : 1;
   const radius = nodeSize;
@@ -52,14 +58,11 @@ export function NeuralNode({ node, getPositions, isConnected, onSelect, nodeSize
 
     const t = clock.getElapsedTime();
 
-    // Smooth scale transition
-    const currentScale = meshRef.current.scale.x;
-    const newScale = currentScale + (targetScale - currentScale) * 0.1;
-    meshRef.current.scale.setScalar(newScale);
-
-    // Gentle breathing pulse
+    // Smooth scale transition + gentle breathing pulse
+    scaleRef.current += (targetScale - scaleRef.current) * 0.1;
     const breathe = 1 + Math.sin(t * 1.5 + pos.x) * 0.03;
-    meshRef.current.scale.setScalar(newScale * breathe);
+    const finalScale = radius * scaleRef.current * breathe;
+    meshRef.current.scale.setScalar(finalScale);
 
     // Emissive intensity
     const mat = meshRef.current.material as THREE.MeshStandardMaterial;
@@ -73,7 +76,7 @@ export function NeuralNode({ node, getPositions, isConnected, onSelect, nodeSize
 
     // Ring
     if (ringRef.current) {
-      ringRef.current.scale.setScalar(newScale * breathe);
+      ringRef.current.scale.setScalar(finalScale);
       const ringMat = ringRef.current.material as THREE.MeshBasicMaterial;
       const targetRingOpacity = hovered ? 0.5 : isHighlighted ? 0.3 : 0.15;
       ringMat.opacity += (targetRingOpacity - ringMat.opacity) * 0.1;
@@ -82,9 +85,11 @@ export function NeuralNode({ node, getPositions, isConnected, onSelect, nodeSize
 
   return (
     <group ref={groupRef}>
-      {/* Core node — clean sphere */}
+      {/* Core node — shared unit sphere scaled by radius */}
       <mesh
         ref={meshRef}
+        geometry={SHARED_SPHERE_GEOMETRY}
+        scale={radius}
         onPointerOver={(e) => {
           e.stopPropagation();
           setHovered(true);
@@ -96,12 +101,11 @@ export function NeuralNode({ node, getPositions, isConnected, onSelect, nodeSize
           setHoveredNode(null);
           document.body.style.cursor = '';
         }}
-        onPointerDown={(e) => {
+        onClick={(e) => {
           e.stopPropagation();
-          if (e.button === 0) onSelect(node);
+          if (e.button === 0 && e.delta <= 4) onSelect(node);
         }}
       >
-        <sphereGeometry args={[radius, 32, 32]} />
         <meshStandardMaterial
           color={catColor}
           emissive={catColor}
@@ -111,9 +115,8 @@ export function NeuralNode({ node, getPositions, isConnected, onSelect, nodeSize
         />
       </mesh>
 
-      {/* Subtle ring outline */}
-      <mesh ref={ringRef}>
-        <ringGeometry args={[radius * 1.3, radius * 1.5, 32]} />
+      {/* Subtle ring outline — shared unit ring scaled by radius */}
+      <mesh ref={ringRef} geometry={SHARED_RING_GEOMETRY} scale={radius}>
         <meshBasicMaterial
           color={ringColor}
           transparent
@@ -133,6 +136,9 @@ export function NeuralNode({ node, getPositions, isConnected, onSelect, nodeSize
               fontSize: '10px',
               fontWeight: hovered ? 600 : 400,
               letterSpacing: '0.02em',
+              maxWidth: '160px',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
               whiteSpace: 'nowrap',
               transform: `translateY(-${radius * 8 + 14}px)`,
               textAlign: 'center',

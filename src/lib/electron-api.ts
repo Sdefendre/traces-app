@@ -1,5 +1,13 @@
 import type { GraphData } from '@/types';
 import type { ByoAgentId, ByoAgentStatus } from '../../shared/byo-agents';
+import {
+  EMPTY_CHATGPT_STATUS,
+  type ChatGptAuthStatus,
+  type ChatGptModelInfo,
+  type ChatGptSignInOptions,
+  type ChatGptSignInResult,
+  type ChatGptSignOutResult,
+} from '../../shared/chatgpt-auth';
 import { formatUpstreamError } from '../../shared/api-errors';
 
 export interface RealtimeSessionResult {
@@ -31,6 +39,7 @@ export interface ElectronAPI {
   readFile: (filePath: string) => Promise<string>;
   writeFile: (filePath: string, content: string) => Promise<void>;
   createFile: (filePath: string, content?: string) => Promise<void>;
+  createFolder: (folderPath: string) => Promise<void>;
   renameFile: (oldPath: string, newPath: string) => Promise<void>;
   deleteFile: (filePath: string) => Promise<void>;
   getGraphData: () => Promise<GraphData>;
@@ -40,6 +49,12 @@ export interface ElectronAPI {
   chat: (opts: ChatRequest) => Promise<ChatResult>;
   getByoAgentStatuses: () => Promise<ByoAgentStatus[]>;
   startByoAgentLogin: (id: ByoAgentId) => Promise<{ started: boolean; detail: string }>;
+  getChatGptStatus: () => Promise<ChatGptAuthStatus>;
+  signInWithChatGpt: (opts?: ChatGptSignInOptions) => Promise<ChatGptSignInResult>;
+  signOutChatGpt: (clientId?: string) => Promise<ChatGptSignOutResult>;
+  switchChatGptAccount: (clientId: string) => Promise<ChatGptAuthStatus>;
+  listChatGptModels: () => Promise<ChatGptModelInfo[]>;
+  openExternal: (url: string) => Promise<void>;
   createRealtimeSession: (opts: { apiKey: string; voice?: string; instructions?: string }) => Promise<RealtimeSessionResult>;
   createGrokSession: (opts: { apiKey: string }) => Promise<GrokSessionResult>;
   executeRealtimeTool: (opts: { toolName: string; args: Record<string, string> }) => Promise<string>;
@@ -84,6 +99,12 @@ export const electronAPI = {
     const api = getAPI();
     if (!api) return;
     return api.createFile(filePath, content);
+  },
+
+  async createFolder(folderPath: string): Promise<void> {
+    const api = getAPI();
+    if (!api || typeof api.createFolder !== 'function') return;
+    return api.createFolder(folderPath);
   },
 
   async renameFile(oldPath: string, newPath: string): Promise<void> {
@@ -159,6 +180,68 @@ export const electronAPI = {
       );
     }
     return api.startByoAgentLogin(id);
+  },
+
+  async getChatGptStatus(): Promise<ChatGptAuthStatus> {
+    const api = getAPI();
+    if (!api || typeof api.getChatGptStatus !== 'function') {
+      return {
+        ...EMPTY_CHATGPT_STATUS,
+        detail: 'Sign in with ChatGPT is available in the Traces desktop app.',
+      };
+    }
+    return api.getChatGptStatus();
+  },
+
+  async signInWithChatGpt(opts?: ChatGptSignInOptions): Promise<ChatGptSignInResult> {
+    const api = getAPI();
+    if (!api || typeof api.signInWithChatGpt !== 'function') {
+      return {
+        ok: false,
+        status: EMPTY_CHATGPT_STATUS,
+        error: 'Sign in with ChatGPT requires the Traces desktop app.',
+      };
+    }
+    return api.signInWithChatGpt(opts);
+  },
+
+  async signOutChatGpt(clientId?: string): Promise<ChatGptSignOutResult> {
+    const api = getAPI();
+    if (!api || typeof api.signOutChatGpt !== 'function') {
+      return {
+        ok: false,
+        revokedRemotely: false,
+        status: EMPTY_CHATGPT_STATUS,
+        detail: 'Sign in with ChatGPT requires the Traces desktop app.',
+      };
+    }
+    return api.signOutChatGpt(clientId);
+  },
+
+  async switchChatGptAccount(clientId: string): Promise<ChatGptAuthStatus> {
+    const api = getAPI();
+    if (!api || typeof api.switchChatGptAccount !== 'function') {
+      return EMPTY_CHATGPT_STATUS;
+    }
+    return api.switchChatGptAccount(clientId);
+  },
+
+  async listChatGptModels(): Promise<ChatGptModelInfo[]> {
+    const api = getAPI();
+    if (!api || typeof api.listChatGptModels !== 'function') {
+      return [];
+    }
+    return api.listChatGptModels();
+  },
+
+  async openExternal(url: string): Promise<void> {
+    const api = getAPI();
+    if (api && typeof api.openExternal === 'function') {
+      return api.openExternal(url);
+    }
+    if (typeof window !== 'undefined' && /^https?:\/\//i.test(url)) {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
   },
 
   async createRealtimeSession(opts: { apiKey: string; voice?: string; instructions?: string }): Promise<RealtimeSessionResult> {

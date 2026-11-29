@@ -31,7 +31,8 @@
     "verify:vault-watcher": "tsc -p tsconfig.verify.json && node scripts/.verify-out/scripts/verify-vault-watcher.js",
     "verify:chat-settings": "tsc -p tsconfig.verify.json && node scripts/.verify-out/scripts/verify-chat-settings.js",
     "verify:sidebar-editor": "tsc -p tsconfig.verify.json && node scripts/.verify-out/scripts/verify-sidebar-editor.js",
-    "test": "tsc -p tsconfig.verify.json && for f in editor-store byo-agents particle-layout wiki-link note-stats api-errors ai-stream vault-watcher chat-settings sidebar-editor; do node scripts/.verify-out/scripts/verify-$f.js || exit 1; done && node scripts/verify-webmcp.mjs",
+    "verify:chatgpt-auth": "tsc -p tsconfig.verify.json && node scripts/.verify-out/scripts/verify-chatgpt-auth.js",
+    "test": "tsc -p tsconfig.verify.json && node scripts/run-tests.mjs",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.electron.json",
     "lint": "eslint .",
     "verify:byo-runtime": "pnpm build:electron && node scripts/verify-byo-runtime.mjs",
@@ -110,7 +111,10 @@
         "dmg",
         "zip"
       ],
-      "darkModeSupport": true
+      "darkModeSupport": true,
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Traces uses the microphone for voice chat sessions."
+      }
     },
     "win": {
       "target": [

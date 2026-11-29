@@ -1,5 +1,7 @@
 import fs from 'fs/promises';
 import path from 'path';
+import { getCategoryForPath } from '../../shared/vault-categories';
+import { realpathInsideRoot } from '../../shared/vault-guard';
 import { basenameWithoutExt, normalizeRelativePath } from './path-utils';
 
 export interface GraphNode {
@@ -25,18 +27,11 @@ export interface GraphData {
 
 const WIKI_LINK_REGEX = /\[\[([^\]|]+)(?:\|[^\]]+)?\]\]/g;
 
-function getCategory(filePath: string): string {
-  const parts = normalizeRelativePath(filePath).split('/');
-  if (parts[0] === 'Memory') {
-    if (parts[1] === 'journal') return 'journal';
-    if (parts[1] === 'personal') return 'personal';
-    if (parts[1] === 'business') return 'business';
-    if (parts[1] === 'archive') return 'archive';
-    // Top-level Memory files
-    return 'journal';
-  }
-  if (parts[0] === 'Workspace') return 'workspace';
-  return 'archive';
+function stripCodeForWikiLinks(markdown: string): string {
+  // Strip fenced code blocks (``` or ~~~) first, then inline code spans (`...`).
+  return markdown
+    .replace(/(^|\n)[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:\n[ \t]*\2[ \t]*(?=\n|$)|$)/g, '$1')
+    .replace(/(`+)([\s\S]*?)\1/g, '');
 }
 
 function fileId(filePath: string): string {
@@ -56,6 +51,7 @@ export async function parseVault(
   // Note name → every file with that name. One entry means the link is clear.
   const pathsByName = new Map<string, string[]>();
   const pathToId = new Map<string, string>();
+  const lowerPathToId = new Map<string, string>();
   const fileSizeById = new Map<string, number>();
 
   // Build node list
@@ -65,7 +61,7 @@ export async function parseVault(
     nodes.push({
       id,
       label: basenameWithoutExt(normalized),
-      category: getCategory(normalized),
+      category: getCategoryForPath(normalized),
       path: normalized,
       fileSize: 0,
     });
@@ -74,9 +70,8 @@ export async function parseVault(
     named.push(normalized);
     pathsByName.set(nameKey, named);
     pathToId.set(normalized, id);
+    lowerPathToId.set(normalized.toLowerCase(), id);
   }
-
-  const nodeIds = new Set(nodes.map((n) => n.id));
 
   function addEdge(source: string, target: string, type: GraphEdge['type'], strength: number) {
     const key = [source, target].sort().join('::') + '::' + type;
@@ -86,16 +81,41 @@ export async function parseVault(
     }
   }
 
+  function resolveLink(rawTarget: string): string | null {
+    const linkTarget = rawTarget.split('#')[0].trim();
+    if (!linkTarget) return null;
+    const asPath = normalizeRelativePath(linkTarget);
+    const withExt = asPath.toLowerCase().endsWith('.md') ? asPath : `${asPath}.md`;
+
+    const exact =
+      pathToId.get(asPath) ??
+      pathToId.get(withExt) ??
+      lowerPathToId.get(asPath.toLowerCase()) ??
+      lowerPathToId.get(withExt.toLowerCase()) ??
+      null;
+    if (exact) return exact;
+
+    // If the link specified a folder path, don't guess a different folder by basename.
+    if (asPath.includes('/')) return null;
+
+    const matches = pathsByName.get(basenameWithoutExt(asPath).toLowerCase()) ?? [];
+    // Two notes can share a name. Don't guess which one the link means.
+    if (matches.length === 1) {
+      return pathToId.get(matches[0]) ?? null;
+    }
+    return null;
+  }
+
   // Parse wiki-links from each file
   for (const file of files) {
     const normalized = normalizeRelativePath(file);
-    const fullPath = path.join(vaultRoot, normalized);
     let content: string | undefined;
     if (contentCache?.has(normalized)) {
       content = contentCache.get(normalized);
     } else {
       try {
-        content = await fs.readFile(fullPath, 'utf-8');
+        const safeFullPath = await realpathInsideRoot(vaultRoot, normalized);
+        content = await fs.readFile(safeFullPath, 'utf-8');
         contentCache?.set(normalized, content);
       } catch {
         continue;
@@ -105,25 +125,14 @@ export async function parseVault(
 
     const sourceId = pathToId.get(normalized)!;
     fileSizeById.set(sourceId, content.length);
+    const linkableContent = stripCodeForWikiLinks(content);
     let match: RegExpExecArray | null;
     const regex = new RegExp(WIKI_LINK_REGEX.source, WIKI_LINK_REGEX.flags);
 
-    while ((match = regex.exec(content)) !== null) {
-      const linkTarget = match[1].trim();
-      const asPath = normalizeRelativePath(linkTarget);
-      const withExt = asPath.toLowerCase().endsWith('.md') ? asPath : `${asPath}.md`;
-      const exact = pathToId.has(asPath) ? asPath : pathToId.has(withExt) ? withExt : null;
-      if (exact) {
-        addEdge(sourceId, pathToId.get(exact)!, 'wiki-link', 1.0);
-      } else if (nodeIds.has(linkTarget)) {
-        addEdge(sourceId, linkTarget, 'wiki-link', 1.0);
-      } else {
-        const matches = pathsByName.get(basenameWithoutExt(asPath).toLowerCase()) ?? [];
-        // Two notes can share a name. Don't guess which one the link means.
-        if (matches.length === 1) {
-          const targetId = pathToId.get(matches[0]);
-          if (targetId) addEdge(sourceId, targetId, 'wiki-link', 1.0);
-        }
+    while ((match = regex.exec(linkableContent)) !== null) {
+      const targetId = resolveLink(match[1].trim());
+      if (targetId) {
+        addEdge(sourceId, targetId, 'wiki-link', 1.0);
       }
     }
   }

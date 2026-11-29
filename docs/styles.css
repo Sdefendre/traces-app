@@ -611,6 +611,7 @@ button {
 
 .term pre {
   overflow: auto;
+  padding-right: 68px;
   font-family: var(--mono);
   font-size: 13px;
   line-height: 1.7;
@@ -700,11 +701,6 @@ button {
 
   .cta {
     justify-content: flex-start;
-  }
-
-  .workspace,
-  .graph-panel {
-    grid-template-columns: 1fr;
   }
 
   .features {

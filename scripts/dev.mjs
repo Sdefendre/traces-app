@@ -24,6 +24,7 @@ const { result } = concurrently(
         'npx wait-on http://localhost:3333 && npx tsc -p tsconfig.electron.json && npx electron .',
       name: 'electron',
       prefixColor: 'magenta',
+      env: { ...process.env, TRACES_DEV: '1' },
     },
   ],
   {

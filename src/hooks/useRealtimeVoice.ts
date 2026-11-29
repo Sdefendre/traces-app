@@ -28,6 +28,7 @@ interface UseRealtimeVoiceOptions {
   apiKey: string;
   voice?: string;
   instructions?: string;
+  autoPlayResponses?: boolean;
   onTranscript: (event: TranscriptEvent) => void;
   onToolCall?: (event: VoiceToolCallEvent) => void;
   onError?: (error: string) => void;
@@ -58,6 +59,7 @@ export function useRealtimeVoice({
   apiKey,
   voice,
   instructions,
+  autoPlayResponses = true,
   onTranscript,
   onToolCall,
   onError,
@@ -76,11 +78,22 @@ export function useRealtimeVoice({
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const disconnectGraceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const toolBatchRef = useRef(createVoiceToolBatch());
+  const connectAttemptRef = useRef(0);
+  const autoPlayRef = useRef(autoPlayResponses);
+  const lastSentVoiceRef = useRef<string | undefined>(undefined);
+  const lastSentInstructionsRef = useRef<string | undefined>(undefined);
 
   const setState = useCallback((s: VoiceState) => {
     stateRef.current = s;
     _setState(s);
   }, []);
+
+  useEffect(() => {
+    autoPlayRef.current = autoPlayResponses;
+    if (audioElRef.current) {
+      audioElRef.current.muted = !autoPlayResponses;
+    }
+  }, [autoPlayResponses]);
 
   // Keep callbacks in refs so we don't re-create connect/disconnect
   const onTranscriptRef = useRef(onTranscript);
@@ -93,6 +106,8 @@ export function useRealtimeVoice({
   executeToolRef.current = executeToolOverride;
 
   const cleanup = useCallback(() => {
+    connectAttemptRef.current += 1;
+
     if (timeoutRef.current) {
       clearTimeout(timeoutRef.current);
       timeoutRef.current = null;
@@ -102,6 +117,8 @@ export function useRealtimeVoice({
       disconnectGraceRef.current = null;
     }
     toolBatchRef.current = createVoiceToolBatch();
+    lastSentVoiceRef.current = undefined;
+    lastSentInstructionsRef.current = undefined;
 
     cancelAnimationFrame(rafRef.current);
 
@@ -145,6 +162,8 @@ export function useRealtimeVoice({
   const connect = useCallback(async () => {
     if (stateRef.current === 'connecting' || stateRef.current === 'connected') return;
 
+    const attempt = ++connectAttemptRef.current;
+    const isAborted = () => connectAttemptRef.current !== attempt;
     setState('connecting');
 
     try {
@@ -154,6 +173,10 @@ export function useRealtimeVoice({
         voice,
         instructions,
       });
+      if (isAborted()) return;
+
+      lastSentVoiceRef.current = voice;
+      lastSentInstructionsRef.current = instructions;
 
       // 2. Create peer connection
       const pc = new RTCPeerConnection();
@@ -161,13 +184,14 @@ export function useRealtimeVoice({
 
       // Connection timeout — if not connected within 15s, give up
       timeoutRef.current = setTimeout(() => {
-        if (stateRef.current === 'connecting') {
+        if (stateRef.current === 'connecting' && !isAborted()) {
           onErrorRef.current?.('Voice connection timed out. Please try again.');
           disconnect();
         }
       }, 15000);
 
       pc.onconnectionstatechange = () => {
+        if (isAborted()) return;
         if (pc.connectionState === 'connected') {
           if (timeoutRef.current) {
             clearTimeout(timeoutRef.current);
@@ -185,6 +209,7 @@ export function useRealtimeVoice({
           // A brief disconnect often recovers. Wait before hanging up.
           if (disconnectGraceRef.current) clearTimeout(disconnectGraceRef.current);
           disconnectGraceRef.current = setTimeout(() => {
+            if (isAborted()) return;
             if (
               pc.connectionState === 'disconnected' ||
               pc.connectionState === 'failed' ||
@@ -197,9 +222,10 @@ export function useRealtimeVoice({
         }
       };
 
-      // 3. Play remote audio
+      // 3. Play remote audio (muted when autoPlayResponses is false; transcripts still arrive)
       const audioEl = document.createElement('audio');
       audioEl.autoplay = true;
+      audioEl.muted = !autoPlayRef.current;
       audioElRef.current = audioEl;
 
       audioEl.onerror = () => {};
@@ -213,10 +239,16 @@ export function useRealtimeVoice({
       try {
         stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       } catch {
+        if (isAborted()) return;
         setState('error');
         onErrorRef.current?.(
           'Microphone access denied. Please allow mic permissions and try again.'
         );
+        cleanup();
+        return;
+      }
+      if (isAborted()) {
+        stream.getTracks().forEach((t) => t.stop());
         cleanup();
         return;
       }
@@ -229,6 +261,10 @@ export function useRealtimeVoice({
 
       if (audioCtx.state === 'suspended') {
         await audioCtx.resume();
+        if (isAborted()) {
+          cleanup();
+          return;
+        }
       }
 
       const source = audioCtx.createMediaStreamSource(stream);
@@ -349,7 +385,15 @@ export function useRealtimeVoice({
 
       // 7. Create SDP offer and exchange with OpenAI
       const offer = await pc.createOffer();
+      if (isAborted()) {
+        cleanup();
+        return;
+      }
       await pc.setLocalDescription(offer);
+      if (isAborted()) {
+        cleanup();
+        return;
+      }
 
       const sdpRes = await fetch(
         'https://api.openai.com/v1/realtime/calls',
@@ -362,6 +406,10 @@ export function useRealtimeVoice({
           body: offer.sdp,
         }
       );
+      if (isAborted()) {
+        cleanup();
+        return;
+      }
 
       if (!sdpRes.ok) {
         const text = await sdpRes.text();
@@ -369,7 +417,15 @@ export function useRealtimeVoice({
       }
 
       const answerSdp = await sdpRes.text();
+      if (isAborted()) {
+        cleanup();
+        return;
+      }
       await pc.setRemoteDescription({ type: 'answer', sdp: answerSdp });
+      if (isAborted()) {
+        cleanup();
+        return;
+      }
 
       // If already connected by this point
       if (pc.connectionState === 'connected') {
@@ -380,6 +436,7 @@ export function useRealtimeVoice({
         setState('connected');
       }
     } catch (err) {
+      if (isAborted()) return;
       const msg = toErrorMessage(err);
       setState('error');
       onErrorRef.current?.(msg);
@@ -387,13 +444,26 @@ export function useRealtimeVoice({
     }
   }, [apiKey, voice, instructions, cleanup, disconnect, setState]);
 
-  // Update session instructions and voice when they change mid-session (e.g. vault switch, voice change)
+  // Update session instructions and voice only when they actually change mid-session
   useEffect(() => {
     if (stateRef.current === 'connected' && dcRef.current?.readyState === 'open') {
-      const payload: { instructions?: string; audio?: { output: { voice: string } } } = {};
-      if (instructions) payload.instructions = instructions;
-      if (voice) payload.audio = { output: { voice } };
-      if (Object.keys(payload).length > 0) {
+      const payload: {
+        type: 'realtime';
+        instructions?: string;
+        audio?: { output: { voice: string } };
+      } = { type: 'realtime' };
+      let hasChange = false;
+      if (instructions && instructions !== lastSentInstructionsRef.current) {
+        payload.instructions = instructions;
+        lastSentInstructionsRef.current = instructions;
+        hasChange = true;
+      }
+      if (voice && voice !== lastSentVoiceRef.current) {
+        payload.audio = { output: { voice } };
+        lastSentVoiceRef.current = voice;
+        hasChange = true;
+      }
+      if (hasChange) {
         dcRef.current.send(JSON.stringify({
           type: 'session.update',
           session: payload,

@@ -1,9 +1,10 @@
 'use client';
 
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { useUIStore } from '@/stores/ui-store';
 import { useVaultStore } from '@/stores/vault-store';
 import { useEditorStore } from '@/stores/editor-store';
+import { useChatStore, type ChatMessage, type ChatToolCall } from '@/stores/chat-store';
 import {
   useSettingsStore,
   ALL_VOICE_OPTIONS,
@@ -11,35 +12,35 @@ import {
   BYO_DEFAULT_MODEL,
   isByoAgentId,
   getEnabledModelsFor,
+  hasConfiguredApiKeys,
+  CHATGPT_AUTH_CHANGED_EVENT,
   type Provider,
   type VoiceOption,
   type GrokVoiceOption,
 } from '@/stores/settings-store';
 import { BYO_AGENTS, BYO_AGENT_IDS } from '../../../shared/byo-agents';
+import {
+  CHATGPT_USAGE_URL,
+  EMPTY_CHATGPT_STATUS,
+  isChatGptUsageLimitMessage,
+  type ChatGptAuthStatus,
+  type ChatGptModelInfo,
+} from '../../../shared/chatgpt-auth';
 import { DEFAULT_OLLAMA_ENDPOINT } from '../../../shared/ollama';
 import { electronAPI } from '@/lib/electron-api';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
-import { Send, ChevronLeft, ChevronRight, Eraser, Mic, PhoneOff } from 'lucide-react';
+import { Send, ChevronLeft, ChevronRight, Eraser, Mic, PhoneOff, X, ExternalLink, Loader2 } from 'lucide-react';
 import { useRealtimeVoice, type TranscriptEvent, type VoiceToolCallEvent } from '@/hooks/useRealtimeVoice';
 import { useGrokVoice } from '@/hooks/useGrokVoice';
 import { VoiceWaveform } from './VoiceWaveform';
 
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
-interface ToolCall {
-  name: string;
-  args: Record<string, string>;
-  result: string;
-}
-
-interface Message {
-  id?: string;
-  role: 'user' | 'assistant';
-  content: string;
-  toolCalls?: ToolCall[];
-  source?: 'voice';
+function ChatGptLogo({ className = 'size-4' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className={className}>
+      <path d="M22.282 9.821a5.985 5.985 0 0 0-.516-4.91 6.046 6.046 0 0 0-6.51-2.9A6.065 6.065 0 0 0 4.981 4.18a5.985 5.985 0 0 0-3.998 2.9 6.046 6.046 0 0 0 .743 7.097 5.98 5.98 0 0 0 .51 4.911 6.051 6.051 0 0 0 6.515 2.9A5.985 5.985 0 0 0 13.26 24a6.056 6.056 0 0 0 5.772-4.206 5.99 5.99 0 0 0 3.997-2.9 6.056 6.056 0 0 0-.747-7.073zM13.26 22.43a4.476 4.476 0 0 1-2.876-1.04l.141-.081 4.779-2.758a.795.795 0 0 0 .392-.681v-6.737l2.02 1.168a.071.071 0 0 1 .038.052v5.583a4.504 4.504 0 0 1-4.494 4.494zM3.6 18.304a4.47 4.47 0 0 1-.535-3.014l.142.085 4.783 2.759a.771.771 0 0 0 .78 0l5.843-3.369v2.332a.08.08 0 0 1-.033.062L9.74 19.95a4.5 4.5 0 0 1-6.14-1.646zM2.34 7.896a4.485 4.485 0 0 1 2.366-1.973V11.6a.766.766 0 0 0 .388.676l5.815 3.355-2.02 1.168a.076.076 0 0 1-.071 0l-4.83-2.786A4.504 4.504 0 0 1 2.34 7.872zm16.597 3.855l-5.833-3.387L15.119 7.2a.076.076 0 0 1 .071 0l4.83 2.791a4.494 4.494 0 0 1-.676 8.105v-5.678a.79.79 0 0 0-.407-.667zm2.01-3.023l-.141-.085-4.774-2.782a.776.776 0 0 0-.785 0L9.409 9.23V6.897a.066.066 0 0 1 .028-.061l4.83-2.787a4.5 4.5 0 0 1 6.68 4.66zm-12.64 4.135l-2.02-1.164a.08.08 0 0 1-.038-.057V6.075a4.5 4.5 0 0 1 7.375-3.453l-.142.08L8.704 5.46a.795.795 0 0 0-.393.681zm1.097-2.365l2.602-1.5 2.607 1.5v2.999l-2.597 1.5-2.607-1.5z" />
+    </svg>
+  );
 }
 
 interface OllamaModel {
@@ -76,16 +77,26 @@ function buildCurrentNoteContext(activeTab: { path: string; name: string; conten
   return `\n\nThe user is currently viewing this note:\n- Path: ${activeTab.path}\n- Title: ${activeTab.name}\n\nContent:\n${content}`;
 }
 
+function buildVoiceNotePreview(activeTab: { path: string; name: string; content: string } | null): string {
+  if (!activeTab) return '';
+  return `\n\nThe user is currently viewing this note: "${activeTab.name}" (path: ${activeTab.path}). Content preview:\n${activeTab.content.slice(0, 2500)}${activeTab.content.length > 2500 ? '\n[... truncated ...]' : ''}`;
+}
+
 function buildSystemPrompt(
   provider: string,
   model: string,
   customPrompt: string,
-  currentNoteContext?: string
+  currentNoteContext?: string,
+  modelDisplayName?: string
 ): string {
   const displayName = isByoAgentId(provider)
     ? BYO_AGENTS[provider].label
-    : MODEL_LABELS[model] || model;
-  const source = isByoAgentId(provider) ? `${displayName} CLI sign-in` : provider;
+    : modelDisplayName || MODEL_LABELS[model] || model;
+  const source = isByoAgentId(provider)
+    ? `${displayName} CLI sign-in`
+    : provider === 'chatgpt'
+      ? 'ChatGPT'
+      : provider;
   const base = `You are TracesAI, an AI assistant embedded in a knowledge management app called Traces. You are currently running as ${displayName} (model ID: ${model}) from ${source}. If the user asks what model you are, tell them you are ${displayName}. You can read, write, edit, search, and delete files in the user's vault. Use tools to help the user manage their notes and knowledge base. Always be helpful and proactive.`;
   const withCustom = customPrompt ? `${customPrompt}\n\n${base}` : base;
   return currentNoteContext ? `${withCustom}${currentNoteContext}` : withCustom;
@@ -115,7 +126,7 @@ function getToolColor(name: string): string {
 // ---------------------------------------------------------------------------
 // ToolCallCard
 // ---------------------------------------------------------------------------
-function ToolCallCard({ toolCall }: { toolCall: ToolCall }) {
+function ToolCallCard({ toolCall }: { toolCall: ChatToolCall }) {
   const [expanded, setExpanded] = useState(false);
   const borderColor = getToolColor(toolCall.name);
 
@@ -132,7 +143,8 @@ function ToolCallCard({ toolCall }: { toolCall: ToolCall }) {
       >
         <CollapsibleTrigger asChild>
           <button
-            className="flex items-center justify-between w-full px-2.5 py-1.5 text-left cursor-pointer"
+            type="button"
+            className="flex items-center justify-between w-full px-2.5 py-1.5 text-left cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-ring"
             style={{ color: 'var(--text)' }}
           >
             <span className="flex items-center gap-1.5">
@@ -152,6 +164,7 @@ function ToolCallCard({ toolCall }: { toolCall: ToolCall }) {
             <ChevronRight
               className="size-2.5 text-muted-foreground transition-transform duration-150"
               style={{ transform: expanded ? 'rotate(90deg)' : 'rotate(0deg)' }}
+              aria-hidden="true"
             />
           </button>
         </CollapsibleTrigger>
@@ -199,31 +212,68 @@ function ToolCallCard({ toolCall }: { toolCall: ToolCall }) {
 // ChatPanel
 // ---------------------------------------------------------------------------
 export function ChatPanel() {
-  const { toggleChat, chatOpen } = useUIStore();
-  const { refreshFiles, vaultName, files } = useVaultStore();
-  const { reloadTab, getActiveTab } = useEditorStore();
-  const { settings: appSettings, updateSettings } = useSettingsStore();
+  const toggleChat = useUIStore((s) => s.toggleChat);
+  const refreshFiles = useVaultStore((s) => s.refreshFiles);
+  const vaultName = useVaultStore((s) => s.vaultName);
+  const fileCount = useVaultStore((s) => s.files.length);
+  const reloadTab = useEditorStore((s) => s.reloadTab);
+  const activeTabPath = useEditorStore((s) => s.tabs.find((t) => t.id === s.activeTabId)?.path ?? null);
+  const appSettings = useSettingsStore((s) => s.settings);
+  const settingsLoaded = useSettingsStore((s) => s.loaded);
+  const updateSettings = useSettingsStore((s) => s.updateSettings);
+  const setChatgptPlanConfirmed = useSettingsStore((s) => s.setChatgptPlanConfirmed);
 
-  // Chat state
-  const [messages, setMessages] = useState<Message[]>([]);
+  // Persistent chat state (survives panel collapse when clearChatOnClose is false)
+  const messages = useChatStore((s) => s.messages);
+  const error = useChatStore((s) => s.error);
+  const setMessages = useChatStore((s) => s.setMessages);
+  const setError = useChatStore((s) => s.setError);
+  const clearChat = useChatStore((s) => s.clearChat);
+
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const sendingRef = useRef(false);
   const assistantStreamIdRef = useRef<string | null>(null);
 
-  // Model state — initialize from settings defaults
-  const [provider, setProvider] = useState<Provider>(appSettings.defaultProvider);
-  const [model, setModel] = useState(appSettings.defaultModel);
+  const pickFallbackModel = useCallback((): { provider: Provider; model: string } => {
+    const apiFallback = API_PROVIDER_ORDER.find((p) => appSettings.enabledModels[p].length > 0);
+    if (apiFallback) {
+      return { provider: apiFallback, model: appSettings.enabledModels[apiFallback][0] };
+    }
+    return { provider: BYO_AGENT_IDS[0], model: BYO_DEFAULT_MODEL };
+  }, [appSettings.enabledModels]);
+
+  // Model state — initialize from settings defaults (never start on unmatched 'ollama::')
+  const [provider, setProvider] = useState<Provider>(() => {
+    if (appSettings.defaultProvider === 'ollama' && !appSettings.defaultModel) {
+      const apiFallback = API_PROVIDER_ORDER.find((p) => appSettings.enabledModels[p].length > 0);
+      return apiFallback ?? BYO_AGENT_IDS[0];
+    }
+    return appSettings.defaultProvider;
+  });
+  const [model, setModel] = useState<string>(() => {
+    if (appSettings.defaultProvider === 'ollama' && !appSettings.defaultModel) {
+      const apiFallback = API_PROVIDER_ORDER.find((p) => appSettings.enabledModels[p].length > 0);
+      return apiFallback ? appSettings.enabledModels[apiFallback][0] : BYO_DEFAULT_MODEL;
+    }
+    return appSettings.defaultModel;
+  });
 
   const [ollamaModels, setOllamaModels] = useState<string[]>([]);
   const [ollamaRunning, setOllamaRunning] = useState(false);
-  const [initialized, setInitialized] = useState(false);
+  const [chatgptStatus, setChatgptStatus] = useState<ChatGptAuthStatus>(EMPTY_CHATGPT_STATUS);
+  const [chatgptModels, setChatgptModels] = useState<ChatGptModelInfo[]>([]);
+  const [chatgptLoaded, setChatgptLoaded] = useState(false);
+  const [chatgptSigningIn, setChatgptSigningIn] = useState(false);
+  const initializedRef = useRef(false);
+  const userPickedModelRef = useRef(false);
 
   // Voice mode state
   const [voiceMode, setVoiceMode] = useState(false);
   const streamingTranscriptRef = useRef('');
+  const [voiceNotePreview, setVoiceNotePreview] = useState('');
+  const [voiceSessionTimestamp, setVoiceSessionTimestamp] = useState('');
 
   const handleTranscript = useCallback((event: TranscriptEvent) => {
     if (event.role === 'user' && event.final) {
@@ -251,18 +301,16 @@ export function ChatPanel() {
         assistantStreamIdRef.current = null;
       }
     }
-  }, []);
+  }, [setMessages]);
 
   const handleVoiceError = useCallback((errorMsg: string) => {
     setError(errorMsg);
     setVoiceMode(false);
-  }, []);
+  }, [setError]);
 
   const handleVoiceToolCall = useCallback((event: VoiceToolCallEvent) => {
-    // Append tool call as an assistant message with toolCalls array
     setMessages((prev) => {
-      const toolCall: ToolCall = { name: event.name, args: event.args, result: event.result };
-      // If the last message is a voice assistant message, attach tool call to it
+      const toolCall: ChatToolCall = { name: event.name, args: event.args, result: event.result };
       const streamId = assistantStreamIdRef.current;
       const streamIndex = streamId ? prev.findIndex((message) => message.id === streamId) : -1;
       const last = streamIndex >= 0 ? prev[streamIndex] : prev[prev.length - 1];
@@ -274,44 +322,69 @@ export function ChatPanel() {
         next[index] = updated;
         return next;
       }
-      // Otherwise create a new assistant message with just the tool call
       return [...prev, { role: 'assistant', content: '', toolCalls: [toolCall], source: 'voice' as const }];
     });
 
-    // Refresh files/editor for file-modifying tools
     if (FILE_MODIFYING_TOOLS.has(event.name)) {
       refreshFiles();
       if (event.args.path) {
         reloadTab(event.args.path);
       }
     }
-  }, [refreshFiles, reloadTab]);
+  }, [refreshFiles, reloadTab, setMessages]);
 
   // Voice provider — local state so user can switch without going to settings
   const [voiceProvider, setVoiceProvider] = useState<'openai' | 'grok'>(appSettings.voice.voiceProvider ?? 'openai');
 
-  // Sync voiceProvider when settings load or user changes it in Settings
   useEffect(() => {
     setVoiceProvider(appSettings.voice.voiceProvider ?? 'openai');
   }, [appSettings.voice.voiceProvider]);
 
-  const voiceInstructions = (() => {
+  // Only watch editor content changes while voice mode is active, debounced so typing doesn't spam session.update.
+  useEffect(() => {
+    if (!voiceMode) return;
+
+    setVoiceSessionTimestamp(
+      new Date().toLocaleString('en-US', {
+        weekday: 'long',
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+        timeZoneName: 'short',
+      }),
+    );
+    setVoiceNotePreview(buildVoiceNotePreview(useEditorStore.getState().getActiveTab()));
+
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    const unsubscribe = useEditorStore.subscribe(() => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        setVoiceNotePreview(buildVoiceNotePreview(useEditorStore.getState().getActiveTab()));
+      }, 1500);
+    });
+
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      unsubscribe();
+    };
+  }, [voiceMode, activeTabPath]);
+
+  const voiceInstructions = useMemo(() => {
     const modelName = voiceProvider === 'grok' ? 'Grok realtime' : 'gpt-realtime';
     const providerName = voiceProvider === 'grok' ? 'xAI' : 'OpenAI';
+    const dateLine = voiceSessionTimestamp
+      ? `\n\nThe current date and time is ${voiceSessionTimestamp}.`
+      : '';
     const base = `You are TracesAI, a voice AI assistant embedded in a knowledge management app called Traces. You are running on the ${modelName} model from ${providerName}. Be conversational, helpful, and concise in your spoken responses. If the user asks what you are, tell them you are TracesAI. You have tools to manage the user's vault: list_files, read_file, write_file, edit_file, delete_file, and search_files. Use these tools when the user asks about their notes, wants to create or edit files, or search their vault.
 
 You also have voice tools: list_voices (to show available voices) and change_voice (to switch your voice). Use list_voices when the user asks what voices you have or what options are available. Use change_voice when the user asks you to change your voice, sound different, or switch to another voice.
 
-The user's current vault is called "${vaultName}" and contains ${files.length} note${files.length === 1 ? '' : 's'}.
-
-The current date and time is ${new Date().toLocaleString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })}.`;
-    const activeTab = getActiveTab();
-    const noteContext = activeTab
-      ? `\n\nThe user is currently viewing this note: "${activeTab.name}" (path: ${activeTab.path}). Content preview:\n${activeTab.content.slice(0, 2500)}${activeTab.content.length > 2500 ? '\n[... truncated ...]' : ''}`
-      : '';
+The user's current vault is called "${vaultName}" and contains ${fileCount} note${fileCount === 1 ? '' : 's'}.${dateLine}`;
     const custom = appSettings.customSystemPrompt?.trim();
-    return (custom ? `${custom}\n\n${base}` : base) + noteContext;
-  })();
+    return (custom ? `${custom}\n\n${base}` : base) + voiceNotePreview;
+  }, [voiceProvider, vaultName, fileCount, voiceSessionTimestamp, voiceNotePreview, appSettings.customSystemPrompt]);
 
   // Custom tool executor: handle voice tools in renderer (for correct provider + settings sync), delegate rest to main process
   const executeVoiceTool = useCallback(
@@ -359,6 +432,7 @@ The current date and time is ${new Date().toLocaleString('en-US', { weekday: 'lo
     apiKey: appSettings.apiKeys.openai,
     voice: appSettings.voice.voice,
     instructions: voiceInstructions,
+    autoPlayResponses: appSettings.voice.autoPlayResponses,
     onTranscript: handleTranscript,
     onToolCall: handleVoiceToolCall,
     onError: handleVoiceError,
@@ -369,6 +443,7 @@ The current date and time is ${new Date().toLocaleString('en-US', { weekday: 'lo
     apiKey: appSettings.apiKeys.xai,
     voice: appSettings.voice.grokVoice ?? 'Ara',
     instructions: voiceInstructions,
+    autoPlayResponses: appSettings.voice.autoPlayResponses,
     onTranscript: handleTranscript,
     onToolCall: handleVoiceToolCall,
     onError: handleVoiceError,
@@ -400,7 +475,7 @@ The current date and time is ${new Date().toLocaleString('en-US', { weekday: 'lo
       setError(msg);
       setVoiceMode(false);
     });
-  }, [voiceMode, voiceConnect, voiceDisconnect, voiceProvider, appSettings.apiKeys]);
+  }, [voiceMode, voiceConnect, voiceDisconnect, voiceProvider, appSettings.apiKeys, setError]);
 
   // Get enabled models from settings
   const enabledAnthropicModels = appSettings.enabledModels.anthropic;
@@ -408,10 +483,119 @@ The current date and time is ${new Date().toLocaleString('en-US', { weekday: 'lo
   const enabledGoogleModels = appSettings.enabledModels.google;
   const enabledXaiModels = appSettings.enabledModels.xai;
 
-  // If the selected model gets disabled in Settings, move to a model that still exists in the
-  // picker so what the user sees is what gets sent.
+  const refreshChatGpt = useCallback(async () => {
+    try {
+      const status = await electronAPI.getChatGptStatus();
+      setChatgptStatus(status);
+      if (status.signedIn && status.planUsageEnabled) {
+        const models = await electronAPI.listChatGptModels();
+        setChatgptModels(models);
+      } else {
+        setChatgptModels([]);
+      }
+    } catch {
+      setChatgptStatus(EMPTY_CHATGPT_STATUS);
+      setChatgptModels([]);
+    } finally {
+      setChatgptLoaded(true);
+    }
+  }, []);
+
   useEffect(() => {
-    if (!initialized) return;
+    void refreshChatGpt();
+    const handleAuthChanged = () => {
+      void refreshChatGpt();
+    };
+    window.addEventListener(CHATGPT_AUTH_CHANGED_EVENT, handleAuthChanged);
+    return () => window.removeEventListener(CHATGPT_AUTH_CHANGED_EVENT, handleAuthChanged);
+  }, [refreshChatGpt]);
+
+  const handleQuickChatGptSignIn = useCallback(async () => {
+    setChatgptSigningIn(true);
+    setError(null);
+    try {
+      const res = await electronAPI.signInWithChatGpt();
+      setChatgptStatus(res.status);
+      setChatgptLoaded(true);
+      if (res.ok) {
+        const models =
+          res.models && res.models.length > 0
+            ? res.models
+            : res.status.planUsageEnabled
+              ? await electronAPI.listChatGptModels()
+              : [];
+        setChatgptModels(models);
+        if (res.status.planUsageEnabled && models.length > 0) {
+          userPickedModelRef.current = false;
+          setProvider('chatgpt');
+          setModel(models[0].slug);
+          updateSettings({
+            defaultProvider: 'chatgpt',
+            defaultModel: models[0].slug,
+          });
+        } else if (!res.status.planUsageEnabled) {
+          setError(res.status.detail || 'Signed in, but ChatGPT plan usage is not enabled on this account.');
+        }
+        window.dispatchEvent(new CustomEvent(CHATGPT_AUTH_CHANGED_EVENT));
+      } else if (res.error) {
+        setError(res.error);
+      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'ChatGPT sign-in failed.');
+    } finally {
+      setChatgptSigningIn(false);
+    }
+  }, [setError, updateSettings]);
+
+  // Keep selected provider/model pointing at a valid option in the picker (including ChatGPT and Ollama)
+  useEffect(() => {
+    if (provider === 'chatgpt') {
+      if (!chatgptLoaded) return;
+      if (chatgptStatus.signedIn && chatgptStatus.planUsageEnabled && chatgptModels.length > 0) {
+        if (!chatgptModels.some((m) => m.slug === model)) {
+          setModel(chatgptModels[0].slug);
+        }
+        return;
+      }
+      const fallback = pickFallbackModel();
+      setProvider(fallback.provider);
+      setModel(fallback.model);
+      return;
+    }
+
+    if (
+      settingsLoaded &&
+      chatgptLoaded &&
+      chatgptStatus.signedIn &&
+      chatgptStatus.planUsageEnabled &&
+      chatgptModels.length > 0 &&
+      !userPickedModelRef.current &&
+      (appSettings.defaultProvider === 'chatgpt' ||
+        (!hasConfiguredApiKeys(appSettings) &&
+          appSettings.defaultProvider !== 'ollama' &&
+          !isByoAgentId(appSettings.defaultProvider)))
+    ) {
+      const preferredModel = chatgptModels.some((m) => m.slug === appSettings.defaultModel)
+        ? appSettings.defaultModel
+        : chatgptModels[0].slug;
+      setProvider('chatgpt');
+      setModel(preferredModel);
+      return;
+    }
+
+    if (provider === 'ollama') {
+      if (ollamaModels.length > 0) {
+        if (!ollamaModels.includes(model)) {
+          setModel(ollamaModels[0]);
+        }
+        return;
+      }
+      const fallback = pickFallbackModel();
+      setProvider(fallback.provider);
+      setModel(fallback.model);
+      return;
+    }
+
     const enabledForProvider = getEnabledModelsFor(appSettings, provider);
     if (enabledForProvider === null || enabledForProvider.includes(model)) return;
 
@@ -419,20 +603,21 @@ The current date and time is ${new Date().toLocaleString('en-US', { weekday: 'lo
       setModel(enabledForProvider[0]);
       return;
     }
-    const fallback = API_PROVIDER_ORDER.find((p) => appSettings.enabledModels[p].length > 0);
-    if (fallback) {
-      setProvider(fallback);
-      setModel(appSettings.enabledModels[fallback][0]);
-    } else {
-      setProvider(BYO_AGENT_IDS[0]);
-      setModel(BYO_DEFAULT_MODEL);
-    }
-  }, [appSettings, provider, model, initialized]);
-
-  // System prompt — includes current model info + custom prompt + current note context
-  const activeTab = getActiveTab();
-  const currentNoteContext = activeTab ? buildCurrentNoteContext(activeTab) : '';
-  const systemPrompt = buildSystemPrompt(provider, model, appSettings.customSystemPrompt ?? '', currentNoteContext);
+    const fallback = pickFallbackModel();
+    setProvider(fallback.provider);
+    setModel(fallback.model);
+  }, [
+    appSettings,
+    settingsLoaded,
+    provider,
+    model,
+    ollamaModels,
+    chatgptLoaded,
+    chatgptStatus.signedIn,
+    chatgptStatus.planUsageEnabled,
+    chatgptModels,
+    pickFallbackModel,
+  ]);
 
   // Get API key for current provider from settings
   const getApiKey = useCallback(
@@ -448,69 +633,92 @@ The current date and time is ${new Date().toLocaleString('en-US', { weekday: 'lo
     [appSettings.apiKeys],
   );
 
-  // Auto-detect Ollama models on mount, then set defaults
-  useEffect(() => {
-    let cancelled = false;
-    const ollamaEndpoint = (appSettings.ollamaEndpoint || DEFAULT_OLLAMA_ENDPOINT)
-      .trim()
-      .replace(/\/+$/, '');
+  // Probe Ollama only when configured (defaultProvider === 'ollama' or custom endpoint), debounced, never double-firing.
+  const normalizedOllamaEndpoint = (appSettings.ollamaEndpoint || DEFAULT_OLLAMA_ENDPOINT)
+    .trim()
+    .replace(/\/+$/, '');
+  const shouldProbeOllama =
+    appSettings.defaultProvider === 'ollama' ||
+    normalizedOllamaEndpoint !== DEFAULT_OLLAMA_ENDPOINT;
 
-    async function detectOllama() {
-      try {
-        const res = await fetch(`${ollamaEndpoint}/api/tags`);
-        if (!res.ok) throw new Error('not ok');
-        const data = await res.json();
-        const models: string[] = (data.models ?? []).map((m: OllamaModel) => m.name);
-        if (!cancelled) {
+  useEffect(() => {
+    if (!shouldProbeOllama) {
+      setOllamaRunning(false);
+      setOllamaModels([]);
+      if (!initializedRef.current) {
+        setProvider(appSettings.defaultProvider);
+        setModel(appSettings.defaultModel);
+        initializedRef.current = true;
+      }
+      return;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      void (async () => {
+        try {
+          const res = await fetch(`${normalizedOllamaEndpoint}/api/tags`);
+          if (!res.ok) throw new Error('not ok');
+          const data = await res.json();
+          const models: string[] = (data.models ?? []).map((m: OllamaModel) => m.name);
+          if (cancelled) return;
           setOllamaRunning(true);
           setOllamaModels(models);
-          if (!initialized) {
-            // Use settings default if not ollama, otherwise pick first ollama model
+          if (!initializedRef.current) {
             if (appSettings.defaultProvider === 'ollama' && models.length > 0) {
               setProvider('ollama');
               setModel(models[0]);
+            } else if (appSettings.defaultProvider === 'ollama') {
+              const fallback = pickFallbackModel();
+              setProvider(fallback.provider);
+              setModel(fallback.model);
             } else {
               setProvider(appSettings.defaultProvider);
               setModel(appSettings.defaultModel);
             }
-            setInitialized(true);
+            initializedRef.current = true;
           }
-        }
-      } catch {
-        if (!cancelled) {
+        } catch {
+          if (cancelled) return;
           setOllamaRunning(false);
           setOllamaModels([]);
-          if (!initialized) {
-            setProvider(appSettings.defaultProvider);
-            setModel(appSettings.defaultModel);
-            setInitialized(true);
+          if (!initializedRef.current) {
+            if (appSettings.defaultProvider === 'ollama') {
+              const fallback = pickFallbackModel();
+              setProvider(fallback.provider);
+              setModel(fallback.model);
+            } else {
+              setProvider(appSettings.defaultProvider);
+              setModel(appSettings.defaultModel);
+            }
+            initializedRef.current = true;
           }
         }
-      }
-    }
+      })();
+    }, initializedRef.current ? 400 : 0);
 
-    detectOllama();
-    return () => { cancelled = true; };
-  }, [appSettings.ollamaEndpoint, appSettings.defaultProvider, appSettings.defaultModel, initialized]);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [
+    shouldProbeOllama,
+    normalizedOllamaEndpoint,
+    appSettings.defaultProvider,
+    appSettings.defaultModel,
+    pickFallbackModel,
+  ]);
 
   // Scroll to bottom on new messages
   useEffect(() => {
     scrollRef.current?.scrollTo(0, scrollRef.current.scrollHeight);
   }, [messages]);
 
-  // clearChatOnClose: reset chat state when the panel is dismissed.
-  useEffect(() => {
-    if (!chatOpen && appSettings.clearChatOnClose) {
-      setMessages([]);
-      setError(null);
-      setInput('');
-    }
-  }, [chatOpen, appSettings.clearChatOnClose]);
-
   const handleModelChange = useCallback(
     (e: React.ChangeEvent<HTMLSelectElement>) => {
       const value = e.target.value;
       const [prov, mod] = value.split('::') as [Provider, string];
+      userPickedModelRef.current = true;
       setProvider(prov);
       setModel(mod);
     },
@@ -519,11 +727,10 @@ The current date and time is ${new Date().toLocaleString('en-US', { weekday: 'lo
 
   // Refresh files and editor after AI modifies files
   const handleFileRefresh = useCallback(
-    (toolCalls: ToolCall[]) => {
+    (toolCalls: ChatToolCall[]) => {
       const hasFileChange = toolCalls.some((tc) => FILE_MODIFYING_TOOLS.has(tc.name));
       if (hasFileChange) {
         refreshFiles();
-        // Reload any tabs for files that were modified
         const modifiedPaths = toolCalls
           .filter((tc) => FILE_MODIFYING_TOOLS.has(tc.name) && tc.args.path)
           .map((tc) => tc.args.path);
@@ -541,22 +748,40 @@ The current date and time is ${new Date().toLocaleString('en-US', { weekday: 'lo
 
     const apiKey = getApiKey(provider);
 
-    if (!isByoAgentId(provider) && provider !== 'ollama' && !apiKey) {
+    if (!isByoAgentId(provider) && provider !== 'ollama' && provider !== 'chatgpt' && !apiKey) {
       setError('Add an API key for this provider in Settings > AI & Models.');
+      return;
+    }
+    if (provider === 'chatgpt' && (!chatgptStatus.signedIn || !chatgptStatus.planUsageEnabled)) {
+      setError('Sign in with ChatGPT in Settings > AI & Models to use ChatGPT models.');
       return;
     }
 
     sendingRef.current = true;
-    const userMessage: Message = { role: 'user', content: input };
+    const messageId = `user-${Date.now()}`;
+    const userMessage: ChatMessage = { id: messageId, role: 'user', content: input };
+    const historyBeforeSend = useChatStore.getState().messages;
 
-    setMessages((prev) => [...prev, userMessage]);
+    const activeTab = useEditorStore.getState().getActiveTab();
+    const currentNoteContext = activeTab ? buildCurrentNoteContext(activeTab) : '';
+    const chatgptDisplayName =
+      provider === 'chatgpt' ? chatgptModels.find((m) => m.slug === model)?.displayName : undefined;
+    const systemPrompt = buildSystemPrompt(
+      provider,
+      model,
+      appSettings.customSystemPrompt ?? '',
+      currentNoteContext,
+      chatgptDisplayName,
+    );
+
+    setMessages([...historyBeforeSend, userMessage]);
     setInput('');
     setLoading(true);
     setError(null);
 
     try {
       const data = await electronAPI.chat({
-        messages: [...messages, userMessage],
+        messages: [...historyBeforeSend, userMessage].map(({ role, content }) => ({ role, content })),
         provider,
         model: isByoAgentId(provider) ? BYO_DEFAULT_MODEL : model,
         systemPrompt,
@@ -581,6 +806,9 @@ The current date and time is ${new Date().toLocaleString('en-US', { weekday: 'lo
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to connect to AI service';
+      // Drop the failed user turn so retries never send consecutive user roles, and restore draft text.
+      setMessages((prev) => prev.filter((m) => m.id !== messageId));
+      setInput((current) => (current.trim() ? current : userMessage.content));
       setError(msg);
     } finally {
       sendingRef.current = false;
@@ -590,47 +818,49 @@ The current date and time is ${new Date().toLocaleString('en-US', { weekday: 'lo
 
   const selectValue = `${provider}::${model}`;
 
-  const clearChat = useCallback(() => {
-    setMessages([]);
-    setError(null);
-  }, []);
-
   return (
-    <div className="flex flex-col h-full pt-2" style={{ color: 'var(--text)' }}>
-      {/* Typing indicator keyframes */}
-      <style>{`
-        @keyframes typingDot {
-          0%, 80%, 100% { opacity: 0.3; transform: scale(0.8); }
-          40% { opacity: 1; transform: scale(1); }
-        }
-      `}</style>
-
-      {/* Header — collapse + clear */}
+    <div className="flex flex-col h-full" style={{ color: 'var(--text)' }}>
+      {/* Header — aligned to exact 92px bottom border matching Files & Notes */}
       <div
-        className="flex items-center justify-end px-3 pt-12 pb-2 relative z-[60] titlebar-drag"
+        className="h-[92px] pt-12 px-3 flex items-center justify-end relative z-[60] titlebar-drag"
         style={{ borderBottom: '1px solid var(--border)' }}
       >
-        <span className="text-sm text-muted-foreground absolute left-1/2 -translate-x-1/2 font-medium">Chat</span>
-        <div className="flex items-center gap-0.5 rounded-xl px-1.5 py-1 glass titlebar-no-drag">
-          {messages.length > 0 && (
-            <>
-              <Button variant="ghost" size="icon-sm" onClick={clearChat} title="Clear chat" className="text-muted-foreground hover:text-foreground transition-colors">
-                <Eraser className="size-3.5" />
-              </Button>
-              <div className="w-px h-4 bg-white/10 mx-0.5" />
-            </>
-          )}
-          <Button variant="ghost" size="icon-sm" onClick={toggleChat} title="Collapse chat" className="text-muted-foreground hover:text-foreground transition-colors">
-            <ChevronLeft className="size-3.5" />
-          </Button>
+        <div className="flex items-center justify-end w-full relative">
+          <span className="text-sm text-muted-foreground absolute left-1/2 -translate-x-1/2 font-medium">Chat</span>
+          <div className="flex items-center gap-0.5 rounded-xl px-1.5 py-1 glass titlebar-no-drag">
+            {messages.length > 0 && (
+              <>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={clearChat}
+                  title="Clear chat"
+                  aria-label="Clear chat"
+                  className="text-muted-foreground hover:text-foreground transition-colors"
+                >
+                  <Eraser className="size-3.5" aria-hidden="true" />
+                </Button>
+                <div className="w-px h-4 bg-white/10 mx-0.5" />
+              </>
+            )}
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              onClick={toggleChat}
+              title="Collapse chat"
+              aria-label="Collapse chat"
+              className="text-muted-foreground hover:text-foreground transition-colors"
+            >
+              <ChevronLeft className="size-3.5" aria-hidden="true" />
+            </Button>
+          </div>
         </div>
       </div>
-
 
       {/* Messages */}
       <div ref={scrollRef} className="flex-1 overflow-y-auto px-5 py-5 space-y-5">
         {messages.length === 0 && (
-          <div className="text-center mt-12">
+          <div className="text-center mt-12 flex flex-col items-center gap-4">
             <div
               className="text-xl font-bold tracking-tight"
               style={{
@@ -642,11 +872,31 @@ The current date and time is ${new Date().toLocaleString('en-US', { weekday: 'lo
             >
               TracesAI
             </div>
+            {settingsLoaded && chatgptLoaded && !chatgptStatus.signedIn && !hasConfiguredApiKeys(appSettings) && (
+              <button
+                type="button"
+                disabled={chatgptSigningIn}
+                onClick={() => void handleQuickChatGptSignIn()}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-full text-xs font-medium bg-white/[0.06] text-zinc-100 border border-white/[0.12] hover:bg-white/[0.11] hover:border-white/[0.2] disabled:opacity-60 disabled:pointer-events-none transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {chatgptSigningIn ? (
+                  <>
+                    <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                    Waiting for browser…
+                  </>
+                ) : (
+                  <>
+                    <ChatGptLogo className="size-3.5" />
+                    Continue with ChatGPT
+                  </>
+                )}
+              </button>
+            )}
           </div>
         )}
 
         {messages.map((msg, i) => (
-          <div key={i} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+          <div key={msg.id ?? i} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
             <div
               className="text-sm leading-relaxed max-w-[80%]"
               style={
@@ -679,7 +929,7 @@ The current date and time is ${new Date().toLocaleString('en-US', { weekday: 'lo
                 style={{ margin: 0 }}
               >
                 {msg.source === 'voice' && (
-                  <Mic className="inline size-3 mr-1 opacity-50 align-text-bottom" />
+                  <Mic className="inline size-3 mr-1 opacity-50 align-text-bottom" aria-hidden="true" />
                 )}
                 {msg.content}
               </pre>
@@ -688,18 +938,14 @@ The current date and time is ${new Date().toLocaleString('en-US', { weekday: 'lo
         ))}
 
         {loading && (
-          <div className="flex justify-start">
+          <div className="flex justify-start" role="status" aria-label="TracesAI is responding">
             <div className="flex items-center gap-1 py-2 px-3 rounded-2xl" style={{ backgroundColor: 'rgba(255,255,255,0.04)' }}>
               {[0, 1, 2].map((i) => (
                 <span
                   key={i}
+                  className="typing-dot inline-block size-1.5 rounded-full"
                   style={{
-                    display: 'inline-block',
-                    width: 6,
-                    height: 6,
-                    borderRadius: '50%',
                     backgroundColor: 'var(--text-dim)',
-                    animation: 'typingDot 1.4s infinite',
                     animationDelay: `${i * 0.2}s`,
                   }}
                 />
@@ -710,20 +956,80 @@ The current date and time is ${new Date().toLocaleString('en-US', { weekday: 'lo
 
         {error && (
           <div
-            className="text-xs p-3 rounded-lg"
+            role="alert"
+            className="flex flex-col gap-2 text-xs p-3 rounded-lg"
             style={{
               color: '#ef4444',
               backgroundColor: 'rgba(239,68,68,0.08)',
               border: '1px solid rgba(239,68,68,0.2)',
             }}
           >
-            {error}
+            <div className="flex items-start justify-between gap-2">
+              <span className="min-w-0 break-words">{error}</span>
+              <button
+                type="button"
+                onClick={() => setError(null)}
+                title="Dismiss error"
+                aria-label="Dismiss error"
+                className="shrink-0 flex items-center justify-center size-5 rounded hover:bg-red-500/15 transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              >
+                <X className="size-3.5" aria-hidden="true" />
+              </button>
+            </div>
+            {isChatGptUsageLimitMessage(error) && (
+              <div>
+                <button
+                  type="button"
+                  onClick={() => void electronAPI.openExternal(CHATGPT_USAGE_URL)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-red-500/15 text-red-200 border border-red-400/30 hover:bg-red-500/25 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                >
+                  Manage usage
+                  <ExternalLink className="size-3" aria-hidden="true" />
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>
 
       {/* Input area */}
       <div className="px-6 pb-8 pt-3" style={{ borderTop: '1px solid var(--border)' }}>
+        {!voiceMode &&
+          settingsLoaded &&
+          chatgptStatus.signedIn &&
+          chatgptStatus.planUsageEnabled &&
+          !appSettings.chatgptPlanConfirmed && (
+            <div
+              role="status"
+              className="mb-2.5 rounded-xl border border-white/[0.1] bg-white/[0.04] px-3.5 py-2.5 space-y-2"
+            >
+              <div className="flex items-center gap-2 text-xs font-medium text-zinc-100">
+                <ChatGptLogo className="size-3.5 shrink-0 text-zinc-100" />
+                <span>You&apos;re using your ChatGPT plan</span>
+              </div>
+              <p className="text-[11px] leading-relaxed text-zinc-400">
+                Eligible AI requests in Traces use your ChatGPT plan. Manage limits anytime in ChatGPT settings.
+              </p>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void electronAPI.openExternal(CHATGPT_USAGE_URL)}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-300 hover:text-zinc-100 underline underline-offset-2 cursor-pointer rounded focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                >
+                  Manage usage
+                  <ExternalLink className="size-2.5" aria-hidden="true" />
+                </button>
+                <div className="flex-1" />
+                <button
+                  type="button"
+                  onClick={() => setChatgptPlanConfirmed(true)}
+                  className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-white text-zinc-950 hover:bg-zinc-200 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                >
+                  Got it
+                </button>
+              </div>
+            </div>
+          )}
         {voiceMode ? (
           /* ── Voice call UI ── */
           <div
@@ -746,22 +1052,24 @@ The current date and time is ${new Date().toLocaleString('en-US', { weekday: 'lo
 
             {/* End call button */}
             <button
+              type="button"
               onClick={toggleVoice}
               title="End call"
-              className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold text-white transition-all hover:scale-[1.02] active:scale-[0.98] hover:brightness-110"
+              aria-label="End voice session"
+              className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold text-white transition-all hover:scale-[1.02] active:scale-[0.98] hover:brightness-110 outline-none focus-visible:ring-2 focus-visible:ring-ring"
               style={{
                 background: 'linear-gradient(135deg, #ef4444, #dc2626)',
                 boxShadow: '0 4px 12px rgba(239,68,68,0.3)',
               }}
             >
-              <PhoneOff className="size-3.5" />
+              <PhoneOff className="size-3.5" aria-hidden="true" />
               End Session
             </button>
           </div>
         ) : (
           /* ── Text input UI ── */
           <div
-            className="flex flex-col gap-2 rounded-2xl px-3 py-3 transition-all duration-200 focus-within:ring-2 focus-within:ring-[rgba(35,131,226,0.15)] focus-within:border-white/20"
+            className="flex flex-col gap-2 rounded-2xl px-3 py-3 transition-all duration-200 focus-within:ring-2 focus-within:ring-[rgba(35,131,226,0.2)] focus-within:border-white/20"
             style={{
               backgroundColor: 'rgba(255,255,255,0.05)',
               border: '1px solid var(--border)',
@@ -775,7 +1083,8 @@ The current date and time is ${new Date().toLocaleString('en-US', { weekday: 'lo
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && handleSubmit()}
                 placeholder="Message your Traces..."
-                className="flex-1 min-w-0 bg-transparent text-[14px] placeholder:text-muted-foreground/60 focus:outline-none px-1"
+                aria-label="Chat message"
+                className="flex-1 min-w-0 bg-transparent text-[14px] placeholder:text-muted-foreground/60 rounded focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring px-1"
                 style={{ color: 'var(--text)' }}
               />
               <Button
@@ -784,9 +1093,10 @@ The current date and time is ${new Date().toLocaleString('en-US', { weekday: 'lo
                 onClick={handleSubmit}
                 disabled={loading || !input.trim()}
                 title="Send message"
+                aria-label="Send message"
                 className="flex-shrink-0 rounded-lg"
               >
-                <Send className="size-3.5" />
+                <Send className="size-3.5" aria-hidden="true" />
               </Button>
             </div>
 
@@ -800,7 +1110,8 @@ The current date and time is ${new Date().toLocaleString('en-US', { weekday: 'lo
                 <select
                   value={selectValue}
                   onChange={handleModelChange}
-                  className="text-[11px] font-medium rounded-md px-2 py-1 appearance-none cursor-pointer bg-white/[0.06] border border-white/[0.08] text-muted-foreground outline-none hover:bg-white/[0.1] hover:text-foreground transition-colors"
+                  aria-label="AI model"
+                  className="text-[11px] font-medium rounded-md px-2 py-1 appearance-none cursor-pointer bg-white/[0.06] border border-white/[0.08] text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring hover:bg-white/[0.1] hover:text-foreground transition-colors"
                   style={{
                     backgroundImage:
                       'url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'10\' height=\'10\' viewBox=\'0 0 12 12\'%3E%3Cpath fill=\'%23a1a1aa\' d=\'M6 8L1 3h10z\'/%3E%3C/svg%3E")',
@@ -809,6 +1120,15 @@ The current date and time is ${new Date().toLocaleString('en-US', { weekday: 'lo
                     paddingRight: 20,
                   }}
                 >
+                  {chatgptStatus.signedIn && chatgptStatus.planUsageEnabled && chatgptModels.length > 0 && (
+                    <optgroup label="ChatGPT">
+                      {chatgptModels.map((m) => (
+                        <option key={`chatgpt::${m.slug}`} value={`chatgpt::${m.slug}`}>
+                          {m.displayName}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
                   <optgroup label="Bring your own agent">
                     {BYO_AGENT_IDS.map((id) => (
                       <option key={`${id}::${BYO_DEFAULT_MODEL}`} value={`${id}::${BYO_DEFAULT_MODEL}`}>
@@ -859,6 +1179,7 @@ The current date and time is ${new Date().toLocaleString('en-US', { weekday: 'lo
               {/* Voice provider toggle + mic */}
               <div className="flex items-center gap-0.5 flex-shrink-0">
                 <button
+                  type="button"
                   onClick={() => {
                     const next = voiceProvider === 'openai' ? 'grok' : 'openai';
                     setVoiceProvider(next);
@@ -867,20 +1188,47 @@ The current date and time is ${new Date().toLocaleString('en-US', { weekday: 'lo
                     });
                   }}
                   title={`Voice: ${voiceProvider === 'openai' ? 'OpenAI' : 'Grok'} (click to switch)`}
-                  className="flex items-center justify-center h-6 px-1.5 rounded-md text-[10px] font-medium transition-colors hover:bg-white/[0.1]"
+                  aria-label={`Switch voice provider (currently ${voiceProvider === 'openai' ? 'OpenAI' : 'Grok'})`}
+                  className="flex items-center justify-center h-6 px-1.5 rounded-md text-[10px] font-medium transition-colors hover:bg-white/[0.1] outline-none focus-visible:ring-1 focus-visible:ring-ring"
                   style={{ color: 'var(--text-secondary)' }}
                 >
                   {voiceProvider === 'openai' ? 'GPT' : 'Grok'}
                 </button>
                 <button
+                  type="button"
                   onClick={toggleVoice}
                   title="Start voice conversation"
-                  className="flex items-center justify-center size-6 rounded-md transition-colors hover:bg-white/[0.1]"
+                  aria-label="Start voice conversation"
+                  className="flex items-center justify-center size-6 rounded-md transition-colors hover:bg-white/[0.1] outline-none focus-visible:ring-1 focus-visible:ring-ring"
                 >
-                  <Mic className="size-3.5 text-muted-foreground" />
+                  <Mic className="size-3.5 text-muted-foreground" aria-hidden="true" />
                 </button>
               </div>
             </div>
+
+            {provider === 'chatgpt' && chatgptStatus.signedIn && (
+              <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-white/[0.06] text-[11px] text-zinc-400">
+                <span
+                  className="inline-flex items-center gap-1.5 min-w-0 truncate"
+                  title={
+                    chatgptStatus.activeAccount?.email
+                      ? `Signed in as ${chatgptStatus.activeAccount.email}`
+                      : 'Using your ChatGPT plan'
+                  }
+                >
+                  <ChatGptLogo className="size-3 shrink-0 text-zinc-300" />
+                  <span className="truncate">Using ChatGPT plan</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void electronAPI.openExternal(CHATGPT_USAGE_URL)}
+                  className="inline-flex items-center gap-1 shrink-0 text-[11px] text-zinc-400 hover:text-zinc-200 transition-colors cursor-pointer rounded focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                >
+                  Manage usage
+                  <ExternalLink className="size-2.5" aria-hidden="true" />
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>

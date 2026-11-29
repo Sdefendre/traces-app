@@ -12,87 +12,122 @@ interface MarkdownPreviewProps {
 
 type WikiResolver = (target: string) => boolean;
 
+function matchFenceOpen(line: string): { char: '`' | '~'; length: number } | null {
+  const m = /^[ ]{0,3}(`{3,}|~{3,})([^\n]*)$/.exec(line);
+  if (!m) return null;
+  const char = m[1][0] as '`' | '~';
+  // Backtick fences cannot contain backticks in the info string (keeps ```code``` inline).
+  if (char === '`' && m[2].includes('`')) return null;
+  return { char, length: m[1].length };
+}
+
+function isFenceClose(line: string, fence: { char: '`' | '~'; length: number }): boolean {
+  const m = /^[ ]{0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
+  return Boolean(m && m[1][0] === fence.char && m[1].length >= fence.length);
+}
+
 function renderMarkdown(source: string, resolve: WikiResolver): string {
   const applyInline = (text: string) => applyInlineWith(text, resolve);
-  // Escape HTML entities to prevent injection
-  let html = source
+  // Normalize CRLF/CR to LF and escape HTML entities to prevent injection.
+  const escaped = source
+    .replace(/\r\n?/g, '\n')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
 
-  // Fenced code blocks (```...```)
-  html = html.replace(/```(\w*)\n([\s\S]*?)```/g, (_match, _lang, code) => {
-    return `<pre class="md-code-block"><code>${code.trimEnd()}</code></pre>`;
-  });
+  const lines = escaped.split('\n');
+  const rendered: string[] = [];
+  let i = 0;
 
-  // Split into blocks by blank lines, but preserve pre blocks
-  const blocks: string[] = [];
-  const parts = html.split(/(<pre class="md-code-block">[\s\S]*?<\/pre>)/);
+  while (i < lines.length) {
+    const line = lines[i];
+    const trimmed = line.trim();
 
-  for (const part of parts) {
-    if (part.startsWith('<pre class="md-code-block">')) {
-      blocks.push(part);
-    } else {
-      const paragraphs = part.split(/\n{2,}/);
-      for (const p of paragraphs) {
-        const trimmed = p.trim();
-        if (trimmed) blocks.push(trimmed);
+    if (trimmed === '') {
+      i++;
+      continue;
+    }
+
+    // Fenced code blocks (``` or ~~~) with arbitrary info string (e.g. c++, ts-node)
+    const openedFence = matchFenceOpen(line);
+    if (openedFence) {
+      const codeLines: string[] = [];
+      i++;
+      while (i < lines.length && !isFenceClose(lines[i], openedFence)) {
+        codeLines.push(lines[i]);
+        i++;
       }
-    }
-  }
-
-  const rendered = blocks.map((block) => {
-    // Skip pre blocks
-    if (block.startsWith('<pre class="md-code-block">')) {
-      return block;
+      if (i < lines.length) i++; // consume closing fence
+      rendered.push(
+        `<pre class="md-code-block overflow-x-auto"><code>${codeLines.join('\n').trimEnd()}</code></pre>`
+      );
+      continue;
     }
 
-    // Headings
-    if (/^#### /.test(block)) {
-      return `<h4 class="md-h4">${applyInline(block.slice(5))}</h4>`;
+    // Headings (# to ####) — single line so following lists/text stay separate blocks
+    const headingMatch = /^(#{1,4}) (.+)$/.exec(line);
+    if (headingMatch) {
+      const level = headingMatch[1].length;
+      rendered.push(`<h${level} class="md-h${level}">${applyInline(headingMatch[2])}</h${level}>`);
+      i++;
+      continue;
     }
-    if (/^### /.test(block)) {
-      return `<h3 class="md-h3">${applyInline(block.slice(4))}</h3>`;
-    }
-    if (/^## /.test(block)) {
-      return `<h2 class="md-h2">${applyInline(block.slice(3))}</h2>`;
-    }
-    if (/^# /.test(block)) {
-      return `<h1 class="md-h1">${applyInline(block.slice(2))}</h1>`;
-    }
-
-    const lines = block.split('\n');
 
     // Block quotes (escaped to &gt; because we HTML-escape before parsing)
-    if (lines.every((l) => /^(&gt;|>) /.test(l.trim()) || l.trim() === '')) {
-      const quoted = lines
-        .filter((l) => l.trim() !== '')
-        .map((l) => applyInline(l.trim().replace(/^(&gt;|>)\s?/, '')))
-        .join('<br />');
-      return `<blockquote class="md-quote">${quoted}</blockquote>`;
+    if (/^&gt;(?:\s|$)/.test(trimmed)) {
+      const quoted: string[] = [];
+      while (i < lines.length && /^&gt;(?:\s|$)/.test(lines[i].trim())) {
+        quoted.push(applyInline(lines[i].trim().replace(/^&gt;\s?/, '')));
+        i++;
+      }
+      rendered.push(`<blockquote class="md-quote">${quoted.join('<br />')}</blockquote>`);
+      continue;
     }
 
-    // Bullet lists: consecutive lines starting with "- "
-    if (lines.every((l) => /^- /.test(l.trim()) || l.trim() === '')) {
-      const items = lines
-        .filter((l) => l.trim() !== '')
-        .map((l) => `<li>${applyInline(l.trim().slice(2))}</li>`)
-        .join('');
-      return `<ul class="md-list">${items}</ul>`;
+    // Bullet lists ("- " or "* ") without requiring a preceding blank line
+    if (/^[-*] /.test(trimmed)) {
+      const items: string[] = [];
+      while (i < lines.length && /^[-*] /.test(lines[i].trim())) {
+        items.push(`<li>${applyInline(lines[i].trim().slice(2))}</li>`);
+        i++;
+      }
+      rendered.push(`<ul class="md-list">${items.join('')}</ul>`);
+      continue;
     }
 
-    // Numbered lists: "1. item"
-    if (lines.every((l) => /^\d+\. /.test(l.trim()) || l.trim() === '')) {
-      const items = lines
-        .filter((l) => l.trim() !== '')
-        .map((l) => `<li>${applyInline(l.trim().replace(/^\d+\.\s+/, ''))}</li>`)
-        .join('');
-      return `<ol class="md-list">${items}</ol>`;
+    // Numbered lists ("1. item") without requiring a preceding blank line
+    if (/^\d+\. /.test(trimmed)) {
+      const items: string[] = [];
+      while (i < lines.length && /^\d+\. /.test(lines[i].trim())) {
+        items.push(`<li>${applyInline(lines[i].trim().replace(/^\d+\.\s+/, ''))}</li>`);
+        i++;
+      }
+      rendered.push(`<ol class="md-list">${items.join('')}</ol>`);
+      continue;
     }
 
-    // Default: paragraph
-    return `<p class="md-p">${applyInline(block.replace(/\n/g, '<br />'))}</p>`;
-  });
+    // Paragraph: accumulate until blank line or next block-level construct
+    const paraLines: string[] = [];
+    while (i < lines.length) {
+      const cur = lines[i];
+      const curTrimmed = cur.trim();
+      if (
+        curTrimmed === '' ||
+        matchFenceOpen(cur) !== null ||
+        /^#{1,4} /.test(cur) ||
+        /^&gt;(?:\s|$)/.test(curTrimmed) ||
+        /^[-*] /.test(curTrimmed) ||
+        /^\d+\. /.test(curTrimmed)
+      ) {
+        break;
+      }
+      paraLines.push(cur);
+      i++;
+    }
+    if (paraLines.length > 0) {
+      rendered.push(`<p class="md-p">${applyInline(paraLines.join('<br />'))}</p>`);
+    }
+  }
 
   return rendered.join('');
 }
@@ -110,20 +145,25 @@ function unescapeEntities(value: string): string {
 }
 
 function formatRichText(text: string, resolve: WikiResolver): string {
-  let result = text;
-  result = result.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-  result = result.replace(/\*([^*]+)\*/g, '<em>$1</em>');
-  // Wiki-links — [[Note|label]] targets Note; unresolved targets get a distinct class.
-  // The attribute is escaped so a quote in the note name cannot break the tag.
-  result = result.replace(/\[\[([^\]]+)\]\]/g, (_match, raw: string) => {
+  // Parse wiki-links BEFORE bold/italic so targets/labels containing `*` are never
+  // corrupted into <em> tags, while still allowing **[[Note]]** to render bold.
+  const linkTokens: string[] = [];
+  let result = text.replace(/\[\[([^\]]+)\]\]/g, (_match, raw: string) => {
     const { target, display } = parseWikiLink(unescapeEntities(raw));
     const safeTarget = escapeAttr(target);
     const label = escapeAttr(display);
     const isResolved = resolve(target);
     const cls = isResolved ? 'md-wiki-link' : 'md-wiki-link is-unresolved';
     const title = isResolved ? '' : ` title="Note does not exist yet — click to create it"`;
-    return `<a class="${cls}" data-wiki-target="${safeTarget}" href="#"${title}>${label}</a>`;
+    const idx = linkTokens.length;
+    linkTokens.push(`<a class="${cls}" data-wiki-target="${safeTarget}" href="#"${title}>${label}</a>`);
+    // `<` and `>` were already escaped above, so `<wl-N>` cannot collide with user text.
+    return `<wl-${idx}>`;
   });
+
+  result = result.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  result = result.replace(/\*([^*]+)\*/g, '<em>$1</em>');
+  result = result.replace(/<wl-(\d+)>/g, (_match, idx: string) => linkTokens[Number(idx)] ?? '');
   return result;
 }
 
@@ -238,6 +278,7 @@ export function MarkdownPreview({ content, editorLightMode }: MarkdownPreviewPro
           border-radius: 8px;
           padding: 12px 16px;
           margin: 0.6em 0;
+          max-width: 100%;
           overflow-x: auto;
           font-size: 0.88em;
           font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', monospace;

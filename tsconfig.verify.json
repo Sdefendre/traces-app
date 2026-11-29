@@ -38,12 +38,14 @@
     "src/lib/wiki-links.ts",
     "src/lib/note-stats.ts",
     "shared/api-errors.ts",
+    "shared/chatgpt-auth.ts",
     "shared/ai-chat.ts",
     "shared/ollama.ts",
     "shared/replace-text.ts",
     "shared/vault-guard.ts",
     "shared/paths.ts",
     "main/ipc/chat-handler.ts",
+    "main/ipc/chatgpt-auth.ts",
     "main/ipc/file-system.ts",
     "main/ipc/path-utils.ts",
     "main/ipc/byo-agents.ts",
@@ -56,6 +58,7 @@
     "scripts/verify-ai-stream.ts",
     "scripts/verify-vault-watcher.ts",
     "scripts/verify-chat-settings.ts",
-    "scripts/verify-sidebar-editor.ts"
+    "scripts/verify-sidebar-editor.ts",
+    "scripts/verify-chatgpt-auth.ts"
   ]
 }
