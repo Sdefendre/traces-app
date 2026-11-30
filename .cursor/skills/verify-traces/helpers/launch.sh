@@ -99,6 +99,7 @@ REAL_XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-}"
 echo "verify-traces: starting Electron (HOME=$VERIFY_HOME, CDP=$CDP_PORT, DISPLAY=$DISPLAY_VALUE)"
 ELECTRON_ENV=(
   HOME="$VERIFY_HOME"
+  TRACES_DEV=1
   # macOS app.getPath('home') is the OS account home, not $HOME, so a fake HOME
   # alone does not isolate the vault there. Point the app at the scratch vault.
   TRACES_VAULT_DIR="$VAULT_DIR"
