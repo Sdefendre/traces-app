@@ -63,12 +63,9 @@ NEXT_LOG="$RUN_DIR/logs/next.log"
 ELECTRON_LOG="$RUN_DIR/logs/electron.log"
 
 echo "verify-traces: starting Next.js on 127.0.0.1:$NEXT_PORT"
-(
-  cd "$REPO_ROOT"
-  setsid pnpm exec next dev -p "$NEXT_PORT" --turbo
-) >"$NEXT_LOG" 2>&1 &
-NEXT_PID=$!
-NEXT_PGID="$(ps -o pgid= -p "$NEXT_PID" | tr -d ' ')"
+start_detached pnpm exec next dev -p "$NEXT_PORT" --turbo >"$NEXT_LOG" 2>&1
+NEXT_PID=$STARTED_PID
+NEXT_PGID=$STARTED_PGID
 
 cleanup_failed_launch() {
   kill_recorded_pid "$NEXT_PID" "$NEXT_PGID"
@@ -102,6 +99,9 @@ REAL_XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-}"
 echo "verify-traces: starting Electron (HOME=$VERIFY_HOME, CDP=$CDP_PORT, DISPLAY=$DISPLAY_VALUE)"
 ELECTRON_ENV=(
   HOME="$VERIFY_HOME"
+  # macOS app.getPath('home') is the OS account home, not $HOME, so a fake HOME
+  # alone does not isolate the vault there. Point the app at the scratch vault.
+  TRACES_VAULT_DIR="$VAULT_DIR"
   DISPLAY="$DISPLAY_VALUE"
   XAUTHORITY="$REAL_XAUTHORITY"
   ELECTRON_ENABLE_LOGGING=1
@@ -109,19 +109,16 @@ ELECTRON_ENV=(
 if [ -n "$REAL_XDG_RUNTIME_DIR" ]; then
   ELECTRON_ENV+=(XDG_RUNTIME_DIR="$REAL_XDG_RUNTIME_DIR")
 fi
-(
-  cd "$REPO_ROOT"
-  setsid env "${ELECTRON_ENV[@]}" \
-    "$ELECTRON_BIN" . \
-    --user-data-dir="$RUN_DIR/user-data" \
-    --remote-debugging-port="$CDP_PORT" \
-    --remote-allow-origins="*" \
-    --no-sandbox \
-    --disable-gpu \
-    --disable-dev-shm-usage
-) >"$ELECTRON_LOG" 2>&1 &
-ELECTRON_PID=$!
-ELECTRON_PGID="$(ps -o pgid= -p "$ELECTRON_PID" | tr -d ' ')"
+start_detached env "${ELECTRON_ENV[@]}" \
+  "$ELECTRON_BIN" . \
+  --user-data-dir="$RUN_DIR/user-data" \
+  --remote-debugging-port="$CDP_PORT" \
+  --remote-allow-origins="*" \
+  --no-sandbox \
+  --disable-gpu \
+  --disable-dev-shm-usage >"$ELECTRON_LOG" 2>&1
+ELECTRON_PID=$STARTED_PID
+ELECTRON_PGID=$STARTED_PGID
 
 echo "verify-traces: waiting for renderer CDP"
 renderer_ready=0
