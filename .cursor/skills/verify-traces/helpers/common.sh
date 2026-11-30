@@ -73,3 +73,39 @@ kill_recorded_pid() {
     kill -9 "$pid" 2>/dev/null || true
   fi
 }
+
+shell_pgid() {
+  ps -o pgid= -p $$ | tr -d ' '
+}
+
+# Start a command in its own session so cleanup can signal the whole tree.
+# setsid(1) is Linux-only; macOS uses a Python shim. The subshell execs the
+# launcher so $! stays the real process and the recorded PGID is not this
+# shell's own group. Sets STARTED_PID and STARTED_PGID.
+start_detached() {
+  if command -v setsid >/dev/null 2>&1; then
+    ( cd "$REPO_ROOT"; exec setsid "$@" ) &
+  else
+    require_cmd python3
+    ( cd "$REPO_ROOT"; exec python3 -c 'import os, sys
+if os.getpid() != os.getpgid(0):
+    os.setsid()
+os.execvp(sys.argv[1], sys.argv[1:])' "$@" ) &
+  fi
+  STARTED_PID=$!
+  STARTED_PGID=""
+  local own_pgid
+  own_pgid="$(shell_pgid)"
+  for _ in $(seq 1 40); do
+    STARTED_PGID="$(ps -o pgid= -p "$STARTED_PID" 2>/dev/null | tr -d ' ')"
+    [ -n "$STARTED_PGID" ] || break
+    [ "$STARTED_PGID" != "$own_pgid" ] && break
+    sleep 0.05
+  done
+  case "$STARTED_PGID" in
+    ''|0|1) die "could not start $1 in its own process group";;
+  esac
+  if [ "$STARTED_PGID" = "$own_pgid" ]; then
+    die "refusing to record this shell's process group for $1"
+  fi
+}

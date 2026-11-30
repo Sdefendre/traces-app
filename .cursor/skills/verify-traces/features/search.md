@@ -9,7 +9,7 @@ Search filters the Files tree by a case-insensitive substring of the vault-relat
 - `search-match` keeps matching rows and hides the rest.
 - `search-empty` shows `No notes match “{query}”` and a `Clear search` button when no path matches.
 - `search-clear` restores the full tree when the box is emptied or `Clear search` is chosen.
-- `search-collapsed` expands Files first when the sidebar is collapsed.
+- `search-collapsed` expands Files and focuses the box when Control+F arrives while the sidebar is collapsed.
 
 ## How to get to it (user POV)
 
@@ -28,7 +28,7 @@ Preconditions:
 
 - **Click focus.** Run `node helpers/drive.mjs click --placeholder "Search..."`. The next snapshot lists an input whose placeholder is `Search...`.
 - **Shortcut focus.** With Files expanded, click `.cm-content` or the graph so the box loses focus, then run `node helpers/drive.mjs shortcut --key f`. `document.activeElement.placeholder` is `Search...`.
-- **Shortcut while collapsed.** Run `node helpers/drive.mjs click --title "Collapse sidebar"`, then `node helpers/drive.mjs shortcut --key f`. The intended result is that Files expands and the box is focused. Known product gap (see Gotchas): Files stays collapsed and `document.activeElement` is `BODY`. Screenshot that state, report `search-collapsed` as a product gap, then restore with `click --title "Expand sidebar"` or `shortcut --key 1`. Do not mark it passed through Control+1.
+- **Shortcut while collapsed.** Run `node helpers/drive.mjs click --title "Collapse sidebar"`, then `node helpers/drive.mjs shortcut --key f`. Files expands (`Expand sidebar` is gone) and `document.activeElement.placeholder` is `Search...`. Do not pre-expand Files, or the recipe proves nothing about the collapsed state.
 - **Title match.** Run `node helpers/drive.mjs fill --placeholder "Search..." --value "alpha"`. Snapshot `filesText` includes `Verify Alpha` and does not include `Verify Beta`. Note count at the bottom still reports the full vault size. Filtering is visual only.
 - **Path match.** Clear the box, then fill `beta`. `filesText` keeps `Verify Beta` and drops `Verify Alpha`.
 - **Empty.** Fill `volcano`. `filesText` reads `No notes match “volcano”` followed by `Clear search`, with no `Verify Alpha` or `Verify Beta` rows. The `{n} notes` footer still shows the real count.
@@ -45,7 +45,7 @@ Module support, not a substitute: `pnpm verify:webmcp` covers `matchNotePaths` a
 - `wait-text --text "Verify Alpha"` is satisfied by the graph label before any note opens. Assert `.cm-content` or the first `.cm-line` instead.
 - The query lives in the UI store, so it survives collapsing and expanding Files. Clear it before a recipe that expects an empty box.
 - The footer `{n} notes` is the unfiltered vault length. Do not assert it against the visible row count.
-- Control+F is a custom AppShell handler (`preventDefault` + `traces:focus-search`). Files search still focuses when the editor has focus because that listener is on `window`. CodeMirror also installs `searchKeymap`, so the in-editor find panel can open at the same time (Files box focused and `.cm-search` visible). Seen live 2026-10-05, 2026-10-19, 2026-11-09, and 2026-11-23. That is a product gap; do not treat the CodeMirror panel as Files search proof, and do not edit this map to say Control+F is meant to open both.
-- Product gap, open since the 2026-09-07 pass and still present at `70b6ffd` (2026-11-23): the Files panel owns the `traces:focus-search` and `traces:new-note` listeners and is unmounted while collapsed, so Control+F and Control+N do nothing when Files is collapsed. Control+1 still expands it. Report it; do not edit this map to say collapsed Files ignores the shortcut on purpose.
+- Control+F is a custom AppShell handler (`preventDefault` + `traces:focus-search`). Files search still focuses when the editor has focus because that listener is on `window`. CodeMirror also installs `searchKeymap`, so the in-editor find panel can open at the same time (Files box focused and `.cm-search` visible). Seen live on Linux 2026-10-05, 2026-10-19, 2026-11-09, and 2026-11-23. `drive.mjs shortcut` sends Control, which is CodeMirror's Mod on Linux but not on macOS; there the real chord is Command, Control opens only Files search, and the harness cannot reproduce the dual panel. That is a product gap; do not treat the CodeMirror panel as Files search proof, and do not edit this map to say Control+F is meant to open both.
+- Fixed at `8947eb0` (2026-11-23): `AppShell` handles `traces:focus-search` and `traces:new-note` and calls `requestFocusSearch` / `requestNewNote`, which expand Files and record the intent for the FileTree to consume. Both shortcuts work while Files is collapsed. Verified live 2026-11-30. Do not re-report the old no-op, and do not pre-expand Files before testing the collapsed case.
 - WebMCP `search-notes` is absent in ordinary Electron and Chrome. Missing `document.modelContext` is expected. Do not fail the feature for that.
 - Do not read note bodies out of the vault to "confirm" search. Confirm the visible tree.

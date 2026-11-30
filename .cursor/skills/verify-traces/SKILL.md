@@ -15,7 +15,7 @@ This skill is for the next agent. Drive the real window. Do not call internal st
 
 Do not use `pnpm dev` for verification. `scripts/dev.mjs` starts Next on port 3333 and Electron with the real login `HOME`. Electron then creates and uses `~/Desktop/Traces Notes`. That is the user's vault.
 
-`main/index.ts` uses `TRACES_VAULT_DIR` when set, otherwise `path.join(app.getPath('home'), 'Desktop', 'Traces Notes')`. `launch.sh` does not set `TRACES_VAULT_DIR`. Isolation is a fake `HOME` plus `--user-data-dir` plus `--remote-debugging-port`. An inherited `TRACES_VAULT_DIR` overrides the fake home. Browser-only chat and realtime tool routes use `VAULT_PATH` the same way; the desktop window uses Electron IPC and does not call those routes.
+`main/index.ts` uses `TRACES_VAULT_DIR` when set, otherwise `path.join(app.getPath('home'), 'Desktop', 'Traces Notes')`. `launch.sh` sets `TRACES_VAULT_DIR` to the run's scratch vault: a fake `HOME` isolates the vault on Linux but not on macOS, where `app.getPath('home')` is the OS account home. Isolation is that scratch vault plus a fake `HOME`, `--user-data-dir`, and `--remote-debugging-port`. An inherited `TRACES_VAULT_DIR` overrides the one launch sets, so unset it before launching. Browser-only chat and realtime tool routes use `VAULT_PATH` the same way; the desktop window uses Electron IPC and does not call those routes.
 
 From the repo root:
 
@@ -32,7 +32,7 @@ source /tmp/traces-verify-<run-id>/run.env
 3. Seeds `Verify Alpha.md` and `Verify Beta.md` in that vault. Alpha wiki-links to Beta.
 4. Compiles the Electron main process with `pnpm exec tsc -p tsconfig.electron.json`.
 5. Starts `pnpm exec next dev -p 3333 --turbo` in its own session.
-6. Starts `pnpm exec electron .` with `HOME` set to the fake home, the real `XAUTHORITY` and `DISPLAY` (a fake HOME hides `~/.Xauthority` and Electron exits), `--user-data-dir` under the run dir, `--remote-debugging-port` (default 9333), `--no-sandbox`, and `--disable-gpu`. Any X server on `$DISPLAY` works, Xvfb or a VNC server such as `Xtigervnc :1`. If none is running, start `Xvfb :1 -screen 0 1600x1000x24` yourself before launch; `launch.sh` does not start one.
+6. Starts `pnpm exec electron .` with `HOME` set to the fake home, `TRACES_VAULT_DIR` set to the scratch vault, the real `XAUTHORITY` and `DISPLAY` (on Linux a fake HOME hides `~/.Xauthority` and Electron exits), `--user-data-dir` under the run dir, `--remote-debugging-port` (default 9333), `--no-sandbox`, and `--disable-gpu`. Both processes go through `start_detached` in `common.sh`: `setsid` where it exists, a `python3` `os.setsid()` shim on macOS, which has no `setsid(1)`. On Linux any X server on `$DISPLAY` works, Xvfb or a VNC server such as `Xtigervnc :1`; if none is running, start `Xvfb :1 -screen 0 1600x1000x24` yourself before launch, `launch.sh` does not start one. On macOS Electron uses the window server and `DISPLAY`/`XAUTHORITY` are ignored.
 7. Waits until Next answers, CDP lists a page on `http://localhost:3333`, `document.title` is `Traces`, `window.electronAPI` exists, and the loading copy is gone.
 8. Writes `state.json` and `run.env`. Evidence directory: `.cursor/skills/verify-traces/evidence/<run-id>/`.
 
@@ -46,7 +46,7 @@ Electron in dev always loads `http://localhost:3333`. You cannot run two desktop
 
 `pnpm start` is unpackaged Electron, so it still loads `http://localhost:3333` (`!app.isPackaged` in `main/index.ts`). A packaged app loads `path.join(app.getAppPath(), 'out', 'index.html')`. Neither is the verification launch. Both use the real login home unless `TRACES_VAULT_DIR` is set.
 
-If `node_modules/.bin/electron --version` fails, the Electron binary was skipped on install. From the repo root run `node node_modules/electron/install.js`. Do not treat that as a product change.
+If `node_modules/.bin/electron --version` fails, the Electron binary was skipped on install; `pnpm install` reports it as `ERR_PNPM_IGNORED_BUILDS` when the postinstall script is not approved. `node node_modules/electron/install.js` is the documented repair, but Electron 43 with `@electron/get` 5.x fails it with `ERR_REQUIRE_ESM`; in that case copy `dist/` and `path.txt` from a checkout with the same Electron version into `node_modules/.pnpm/electron@<version>/node_modules/electron/`. Neither is a product change.
 
 ## Doctor
 
@@ -136,7 +136,7 @@ Keyboard, Control on Linux, Meta on macOS. `drive.mjs shortcut` sends Control:
 | Control+f | Focus search. Same as `traces:focus-search` |
 | Control+\ | Fullscreen graph. Escape exits it. |
 
-Control+n and Control+f are handled by the Files panel, which is unmounted while Files is collapsed. With Files collapsed both are no-ops. That is a product gap tracked in `features/search.md`, not a harness fault. Expand Files (Control+1) before either shortcut. With the editor focused, Control+F still focuses Files search, but CodeMirror's find panel can also open (`searchKeymap` in `MarkdownEditor`). Same file; assert `document.activeElement.placeholder === "Search..."`, not the absence of `.cm-search`.
+Control+n and Control+f are handled by `AppShell`, which dispatches `traces:new-note` and `traces:focus-search` into the UI store; `FileTree` consumes that intent and expands Files itself. Since `8947eb0` both shortcuts work while Files is collapsed: they expand the panel, then open the name field or focus search. `drive.mjs shortcut` sends Control, which is CodeMirror's Mod on Linux but not on macOS, so on macOS Control+F opens only Files search and the in-editor find panel does not appear. Assert `document.activeElement.placeholder === "Search..."`, not the absence of `.cm-search`.
 
 `click --text` takes the first clickable leaf match in document order, so a name that is both a Files row, a graph label, and an editor tab resolves to the Files row. Graph labels are `pointer-events: none` DOM overlays and are skipped. Body `text` therefore always names every note. Assert Files state on the snapshot's `filesText`, which is scoped to the panel holding `Search...` and the `{n} notes` footer.
 
@@ -249,6 +249,9 @@ pnpm verify:byo-runtime # compiled BYO chat against a temp vault
 pnpm verify:note-stats  # editor footer counts prose, not markdown punctuation
 pnpm verify:api-errors  # upstream AI and voice errors stay readable sentences
 pnpm verify:ai-stream   # AI SDK 5 streaming through streamChatWithModel (mocked)
+pnpm verify:vault-watcher   # watcher ignore rules use paths relative to the vault root
+pnpm verify:chat-settings   # provider/model default, Ollama endpoint, missing-key send guard
+pnpm verify:sidebar-editor  # collapsed-Files shortcuts and spellcheck after a tab switch
 ```
 
 Feature map: `features/README.md`. Keep it honest with `/maintain-verification-skill` when the app changes.
