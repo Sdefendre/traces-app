@@ -16,9 +16,12 @@ export interface TerrainConfig {
 }
 
 export function getTerrainConfig(nodesCount: number, edgesCount: number): TerrainConfig {
-  // Scale terrain dynamically based on the size of the vault and its connections
-  const maxRadius = Math.max(100, 80 + nodesCount * 2);
-  const peakHeight = Math.max(40, 30 + edgesCount * 0.8 + nodesCount * 0.5);
+  // Sublinear scaling keeps small (5–20 note) and dense vaults cleanly framed
+  const maxRadius = Math.min(220, Math.max(85, 72 + Math.sqrt(nodesCount) * 14));
+  const peakHeight = Math.min(
+    72,
+    Math.max(24, 20 + Math.log1p(nodesCount) * 5.5 + Math.log1p(edgesCount) * 3.2),
+  );
   return { maxRadius, peakHeight };
 }
 

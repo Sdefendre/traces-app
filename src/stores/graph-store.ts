@@ -12,8 +12,6 @@ export interface GraphSettings {
   autoRotate: boolean;
   rotateSpeed: number;
   lineColor: string;
-  terrainOpacity: number;
-  terrainWireframe: boolean;
   /** When true, reduces 3D complexity (fewer stars, simpler terrain) to save CPU/GPU */
   lowPowerMode: boolean;
 }
@@ -53,8 +51,6 @@ export const graphStateCreator: StateCreator<GraphState> = (set) => ({
     rotateSpeed: 0.15,
     // Slate-blue, not near-black — #27272a disappeared on the #050510 graph background.
     lineColor: '#7b8cb3',
-    terrainOpacity: 0.12,
-    terrainWireframe: true,
     lowPowerMode: false,
   },
 

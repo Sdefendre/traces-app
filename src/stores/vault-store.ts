@@ -3,7 +3,9 @@ import type { GraphData } from '@/types';
 import { electronAPI } from '@/lib/electron-api';
 import { normalizeRelativePath } from '@/lib/paths';
 import { useEditorStore } from '@/stores/editor-store';
+import { useGraphStore } from '@/stores/graph-store';
 import { useSettingsStore } from '@/stores/settings-store';
+import { useUIStore } from '@/stores/ui-store';
 
 interface VaultState {
   files: string[];
@@ -75,8 +77,14 @@ export const useVaultStore = create<VaultState>((set, get) => ({
     if (selectedPath) {
       // Notes were saved above, while the previous folder was still active.
       useEditorStore.getState().clearTabs();
+      useGraphStore.setState({ selectedNode: null, hoveredNode: null, cameraTarget: null });
+      useUIStore.getState().setSidebarSearch('');
       set({ vaultName: folderName(selectedPath), activeFile: null });
       await get().loadVault();
+      const { lastNotePath } = useSettingsStore.getState().settings;
+      if (lastNotePath && !get().files.includes(normalizeRelativePath(lastNotePath))) {
+        useSettingsStore.getState().updateSettings({ lastNotePath: null });
+      }
     }
   },
 }));

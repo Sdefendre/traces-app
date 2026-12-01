@@ -15,7 +15,7 @@ import { useVaultStore } from '@/stores/vault-store';
 import { useEditorStore } from '@/stores/editor-store';
 import { useGraphStore } from '@/stores/graph-store';
 import { useUIStore } from '@/stores/ui-store';
-import { CATEGORY_COLORS, type GraphNode, type NodeCategory } from '@/types';
+import { getCategoryColor, type GraphNode } from '@/types';
 import type { GraphControlsRef } from './graph-controls';
 import { useParticleLayout } from './useParticleLayout';
 
@@ -90,17 +90,16 @@ function ParticleTooltip({ node, index, positions }: ParticleTooltipProps) {
   );
 }
 
-function createEmphasisBuffer(
+function fillEmphasisBuffer(
+  target: Float32Array,
   nodeAtIndex: readonly string[],
   hoveredNode: string | null,
   selectedNode: string | null,
-): Float32Array {
-  const emphasis = new Float32Array(nodeAtIndex.length);
+): void {
   for (let index = 0; index < nodeAtIndex.length; index += 1) {
     const id = nodeAtIndex[index];
-    emphasis[index] = id === selectedNode ? 1.65 : id === hoveredNode ? 1.35 : 1;
+    target[index] = id === selectedNode ? 1.65 : id === hoveredNode ? 1.35 : 1;
   }
-  return emphasis;
 }
 
 function positionBoundsRadius(source: Float32Array, target: Float32Array): number {
@@ -159,17 +158,18 @@ export function ParticleScene({ controlsRef }: ParticleSceneProps) {
     const nodes = graphData.nodes.map((node) => ({
       id: node.id,
       fileSize: node.fileSize,
-      color: CATEGORY_COLORS[node.category as NodeCategory] ?? CATEGORY_COLORS.archive,
+      color: getCategoryColor(node.category),
     }));
     return createParticleVisualBuffers(nodes, layout.nodeAtIndex, {
       minPointSize: 3 * sizeScale,
       maxPointSize: 9 * sizeScale,
     });
   }, [graphData.nodes, layout.nodeAtIndex, sizeScale]);
-  const emphasis = useMemo(
-    () => createEmphasisBuffer(layout.nodeAtIndex, hoveredNode, selectedNode),
-    [hoveredNode, layout.nodeAtIndex, selectedNode],
-  );
+  const emphasisBuffer = useMemo(() => {
+    const buffer = new Float32Array(layout.nodeAtIndex.length);
+    buffer.fill(1);
+    return buffer;
+  }, [layout.nodeAtIndex]);
   const boundsRadius = useMemo(
     () => positionBoundsRadius(layout.sourcePositions, layout.targetPositions),
     [layout.sourcePositions, layout.targetPositions],
@@ -204,10 +204,17 @@ export function ParticleScene({ controlsRef }: ParticleSceneProps) {
 
   const handleClick = useCallback((event: ThreeEvent<MouseEvent>) => {
     event.stopPropagation();
-    if (event.nativeEvent.button !== 0 || event.index === undefined) return;
+    if (event.nativeEvent.button !== 0 || event.delta > 4 || event.index === undefined) return;
     const node = nodeMap.get(layout.nodeAtIndex[event.index]);
     if (node) handleSelect(node);
   }, [handleSelect, layout.nodeAtIndex, nodeMap]);
+
+  // Update emphasis attribute in-place so hover/selection never remounts the GPU buffer
+  useLayoutEffect(() => {
+    fillEmphasisBuffer(emphasisBuffer, layout.nodeAtIndex, hoveredNode, selectedNode);
+    const attr = pointsRef.current?.geometry.getAttribute('emphasis');
+    if (attr) attr.needsUpdate = true;
+  }, [emphasisBuffer, hoveredNode, layout.nodeAtIndex, runtime.revision, selectedNode]);
 
   useEffect(() => {
     cameraFocusSecondsRef.current = selectedNode ? 1.15 : 0;
@@ -298,9 +305,8 @@ export function ParticleScene({ controlsRef }: ParticleSceneProps) {
             args={[visuals.sizes, 1]}
           />
           <bufferAttribute
-            key={`particle-emphasis-${runtime.revision}-${hoveredNode ?? 'none'}-${selectedNode ?? 'none'}`}
             attach="attributes-emphasis"
-            args={[emphasis, 1]}
+            args={[emphasisBuffer, 1]}
           />
         </bufferGeometry>
         <shaderMaterial

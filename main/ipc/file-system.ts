@@ -33,7 +33,7 @@ export async function listFiles(): Promise<string[]> {
       const fullPath = path.join(dir, entry.name);
       if (entry.isDirectory()) {
         await walk(fullPath);
-      } else if (entry.name.endsWith('.md')) {
+      } else if (entry.isFile() && entry.name.endsWith('.md')) {
         files.push(normalizeRelativePath(path.relative(vaultRoot, fullPath)));
       }
     }
@@ -68,10 +68,49 @@ export async function createFile(filePath: string, content = ''): Promise<void> 
   }
 }
 
+/** Create a folder inside the vault, validating path and symlink bounds. */
+export async function createFolder(folderPath: string): Promise<void> {
+  const normalized = normalizeRelativePath(folderPath).replace(/\/+$/, '');
+  if (!normalized) {
+    throw new Error('Folder path is required');
+  }
+  const resolved = await safePath(normalized);
+  await fs.mkdir(resolved, { recursive: true });
+}
+
+async function isSameFile(a: string, b: string): Promise<boolean> {
+  if (a === b) return true;
+  try {
+    const [statA, statB] = await Promise.all([fs.stat(a), fs.stat(b)]);
+    return statA.dev === statB.dev && statA.ino === statB.ino;
+  } catch {
+    return false;
+  }
+}
+
 export async function renameFile(oldPath: string, newPath: string): Promise<void> {
+  const normOld = normalizeRelativePath(oldPath);
+  const normNew = normalizeRelativePath(newPath);
   const resolvedOld = await safePath(oldPath);
   const resolvedNew = await safePath(newPath);
-  if (resolvedOld === resolvedNew) return;
+
+  if (resolvedOld === resolvedNew) {
+    if (normOld === normNew) return;
+    // Case-only rename on a case-insensitive filesystem (macOS/Windows):
+    // rename through a temporary filename so on-disk casing updates cleanly.
+    const desiredTarget = path.join(path.dirname(resolvedOld), path.basename(normNew));
+    await renameViaTemp(resolvedOld, desiredTarget);
+    return;
+  }
+
+  if (
+    resolvedOld.toLowerCase() === resolvedNew.toLowerCase() &&
+    (await isSameFile(resolvedOld, resolvedNew))
+  ) {
+    const desiredTarget = path.join(path.dirname(resolvedOld), path.basename(normNew));
+    await renameViaTemp(resolvedOld, desiredTarget);
+    return;
+  }
 
   let destinationExists = true;
   try {
@@ -81,11 +120,26 @@ export async function renameFile(oldPath: string, newPath: string): Promise<void
     else throw err;
   }
   if (destinationExists) {
-    throw new Error(`A note already exists at ${normalizeRelativePath(newPath)}`);
+    throw new Error(`A note already exists at ${normNew}`);
   }
 
   await fs.mkdir(path.dirname(resolvedNew), { recursive: true });
   await fs.rename(resolvedOld, resolvedNew);
+}
+
+async function renameViaTemp(sourcePath: string, targetPath: string): Promise<void> {
+  const dir = path.dirname(sourcePath);
+  const tempPath = path.join(
+    dir,
+    `.traces-rename-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.tmp`
+  );
+  await fs.rename(sourcePath, tempPath);
+  try {
+    await fs.rename(tempPath, targetPath);
+  } catch (err) {
+    await fs.rename(tempPath, sourcePath).catch(() => {});
+    throw err;
+  }
 }
 
 export async function deleteFile(filePath: string): Promise<void> {

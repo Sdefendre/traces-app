@@ -8,6 +8,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('vault:writeFile', filePath, content),
   createFile: (filePath: string, content?: string) =>
     ipcRenderer.invoke('vault:createFile', filePath, content),
+  createFolder: (folderPath: string) =>
+    ipcRenderer.invoke('vault:createFolder', folderPath),
   renameFile: (oldPath: string, newPath: string) =>
     ipcRenderer.invoke('vault:renameFile', oldPath, newPath),
   deleteFile: (filePath: string) => ipcRenderer.invoke('vault:deleteFile', filePath),
@@ -29,6 +31,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   getByoAgentStatuses: () => ipcRenderer.invoke('agents:status'),
   startByoAgentLogin: (id: string) => ipcRenderer.invoke('agents:login', id),
+
+  getChatGptStatus: () => ipcRenderer.invoke('chatgpt:getStatus'),
+  signInWithChatGpt: (opts?: { clientId?: string }) => ipcRenderer.invoke('chatgpt:signIn', opts),
+  signOutChatGpt: (clientId?: string) => ipcRenderer.invoke('chatgpt:signOut', clientId),
+  switchChatGptAccount: (clientId: string) => ipcRenderer.invoke('chatgpt:switchAccount', clientId),
+  listChatGptModels: () => ipcRenderer.invoke('chatgpt:listModels'),
+  openExternal: (url: string) => ipcRenderer.invoke('app:openExternal', url),
 
   onFileChange: (callback: (event: string, filePath: string) => void) => {
     const handler = (_: Electron.IpcRendererEvent, event: string, filePath: string) =>

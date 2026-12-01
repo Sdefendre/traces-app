@@ -27,6 +27,7 @@ interface ChatRequest {
   apiKey?: string;
   vaultPath?: string;
   systemPrompt?: string;
+  ollamaEndpoint?: string;
 }
 
 interface ToolCallRecord {
@@ -215,6 +216,8 @@ function toolsForAnthropic() {
 // File system helpers
 // ---------------------------------------------------------------------------
 
+const IGNORE_DIRS = ['Google-Drive', 'node_modules'];
+
 function safePath(vaultRoot: string, filePath: string): Promise<string> {
   return realpathInsideRoot(vaultRoot, filePath);
 }
@@ -225,10 +228,9 @@ async function listFilesRecursive(dir: string, base?: string): Promise<string[]>
   const files: string[] = [];
 
   for (const entry of entries) {
+    if (entry.name.startsWith('.') || IGNORE_DIRS.includes(entry.name)) continue;
     const fullPath = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      // Skip hidden directories like .obsidian, .git, .trash, etc.
-      if (entry.name.startsWith('.')) continue;
       const sub = await listFilesRecursive(fullPath, root);
       files.push(...sub);
     } else if (entry.isFile() && entry.name.endsWith('.md')) {
@@ -277,13 +279,20 @@ async function executeTool(
       return `File deleted: ${args.path}`;
     }
     case 'search_files': {
+      const query = typeof args.query === 'string' ? args.query.trim() : '';
+      if (!query) return 'Error: query is required';
+      const needle = query.toLowerCase();
       const files = await listFilesRecursive(vaultRoot);
       const results: string[] = [];
       for (const file of files) {
-        const fullPath = await safePath(vaultRoot, file);
-        const content = await fs.readFile(fullPath, 'utf-8');
-        if (content.toLowerCase().includes(args.query.toLowerCase())) {
-          results.push(file);
+        try {
+          const fullPath = await safePath(vaultRoot, file);
+          const content = await fs.readFile(fullPath, 'utf-8');
+          if (content.toLowerCase().includes(needle)) {
+            results.push(file);
+          }
+        } catch {
+          // Skip unreadable or vanished files during search
         }
       }
       return JSON.stringify(results);
@@ -311,7 +320,7 @@ async function handleAnthropic(
 
   for (const msg of messages) {
     if (msg.role === 'system') {
-      systemPrompt = msg.content + '\n\n' + SYSTEM_PROMPT;
+      systemPrompt = msg.content + '\n\n' + systemPrompt;
     } else {
       anthropicMessages.push({ role: msg.role, content: msg.content });
     }
@@ -380,10 +389,15 @@ async function handleAnthropic(
     }
 
     // No more tool calls -- extract final text
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const textBlock = data.content?.find((b: any) => b.type === 'text');
+    const blocks: Array<{ type?: string; text?: unknown }> = Array.isArray(data.content)
+      ? data.content
+      : [];
+    const text = blocks
+      .filter((b): b is { type: string; text: string } => b.type === 'text' && typeof b.text === 'string')
+      .map((b) => b.text)
+      .join('');
     return {
-      message: textBlock?.text ?? 'No response from Claude',
+      message: text || 'No response from Claude',
       toolCalls,
     };
   }
@@ -593,8 +607,9 @@ async function handleOllama(
   model: string,
   vaultRoot: string,
   sysPrompt: string = SYSTEM_PROMPT,
+  ollamaEndpoint?: string,
 ): Promise<{ message: string; toolCalls: ToolCallRecord[] }> {
-  const endpoint = normalizeOllamaEndpoint(process.env.OLLAMA_ENDPOINT);
+  const endpoint = normalizeOllamaEndpoint(ollamaEndpoint || process.env.OLLAMA_ENDPOINT);
   const tools = toolsForOpenAI();
   const toolCalls: ToolCallRecord[] = [];
   const MAX_ITERATIONS = 10;
@@ -779,10 +794,14 @@ async function handleGoogle(
   const MAX_ITERATIONS = 10;
 
   // Convert messages to Gemini format
+  let effectiveSystem = sysPrompt;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const contents: any[] = [];
   for (const msg of messages) {
-    if (msg.role === 'system') continue; // handled via systemInstruction
+    if (msg.role === 'system') {
+      effectiveSystem = msg.content + '\n\n' + effectiveSystem;
+      continue;
+    }
     contents.push({
       role: msg.role === 'assistant' ? 'model' : 'user',
       parts: [{ text: msg.content }],
@@ -799,7 +818,7 @@ async function handleGoogle(
           'x-goog-api-key': apiKey,
         },
         body: JSON.stringify({
-          systemInstruction: { parts: [{ text: sysPrompt }] },
+          systemInstruction: { parts: [{ text: effectiveSystem }] },
           contents,
           tools,
         }),
@@ -849,11 +868,16 @@ async function handleGoogle(
       continue;
     }
 
-    // Extract text response
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const textPart = parts.find((p: any) => p.text);
+    // Extract text response (ignoring thought parts)
+    const typedParts: Array<{ thought?: boolean; text?: unknown }> = Array.isArray(parts)
+      ? parts
+      : [];
+    const text = typedParts
+      .filter((p): p is { thought?: boolean; text: string } => !p.thought && typeof p.text === 'string')
+      .map((p) => p.text)
+      .join('');
     return {
-      message: textPart?.text ?? 'No response from Gemini',
+      message: text || 'No response from Gemini',
       toolCalls,
     };
   }
@@ -877,7 +901,14 @@ async function handleChatRoute(
   options?: { languageModel?: LanguageModel },
 ) {
   try {
-    const { messages, provider, model, apiKey, systemPrompt: customSystemPrompt } = body;
+    const {
+      messages,
+      provider,
+      model,
+      apiKey,
+      systemPrompt: customSystemPrompt,
+      ollamaEndpoint,
+    } = body;
 
     if (!messages || !provider || !model) {
       return NextResponse.json(
@@ -898,8 +929,9 @@ async function handleChatRoute(
     // The folder is chosen by the desktop app, not by the request. A caller
     // must not be able to point these tools at an arbitrary directory.
     const vaultRoot =
+      process.env.TRACES_VAULT_DIR ||
       process.env.VAULT_PATH ||
-      path.join(process.env.HOME || '', 'Desktop', 'Traces Notes');
+      path.join(process.env.HOME || process.env.USERPROFILE || '', 'Desktop', 'Traces Notes');
 
     // Use custom system prompt if provided, otherwise default
     const sysPrompt = customSystemPrompt || SYSTEM_PROMPT;
@@ -916,7 +948,7 @@ async function handleChatRoute(
 
     // ----- Ollama (no key needed) -----
     if (provider === 'ollama') {
-      const result = await handleOllama(messages, model, vaultRoot, sysPrompt);
+      const result = await handleOllama(messages, model, vaultRoot, sysPrompt, ollamaEndpoint);
       return NextResponse.json(result);
     }
 

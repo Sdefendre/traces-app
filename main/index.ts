@@ -1,19 +1,102 @@
 import { app, BrowserWindow, dialog, ipcMain, screen } from 'electron';
 import path from 'path';
 import fs from 'node:fs';
-import { registerIpcHandlers } from './ipc/handlers';
+import {
+  loadSettings,
+  persistVaultPath,
+  registerIpcHandlers,
+} from './ipc/handlers';
 import { setVaultRoot } from './ipc/file-system';
 import { resetVaultFileCache, startVaultWatcher, stopVaultWatcher } from './ipc/vault-watcher';
 
-// TRACES_VAULT_DIR lets automated checks point the app at a scratch vault
-// instead of the user's notes. Normal launches ignore it.
-let vaultPath = process.env.TRACES_VAULT_DIR
-  ? path.resolve(process.env.TRACES_VAULT_DIR)
-  : path.join(app.getPath('home'), 'Desktop', 'Traces Notes');
+const STARTER_NOTES: ReadonlyArray<{ relativePath: string; content: string }> = [
+  {
+    relativePath: 'Welcome.md',
+    content: [
+      '# Welcome to Traces',
+      '',
+      'Traces stores your notes as plain markdown files on disk and maps every `[[wiki-link]]` into a live 3D graph.',
+      '',
+      'Explore the starter notes:',
+      '- [[Knowledge Graph]] — how links and folders shape the graph',
+      '- [[First Project]] — a template for tracking work',
+      '',
+      'Open any folder as a vault from the Files sidebar, or press `Cmd/Ctrl + N` to create a new note.',
+      '',
+    ].join('\n'),
+  },
+  {
+    relativePath: 'Concepts/Knowledge Graph.md',
+    content: [
+      '# Knowledge Graph',
+      '',
+      'Every note is a node colored by its top-level folder.',
+      '',
+      '- Link notes with [[Welcome]] or [[First Project]]',
+      '- Switch between Galaxy, Terrain, Cluster, and Particle views',
+      '- Click any node in the graph to open that note',
+      '',
+    ].join('\n'),
+  },
+  {
+    relativePath: 'Projects/First Project.md',
+    content: [
+      '# First Project',
+      '',
+      'Use folders to organize projects, daily notes, or research.',
+      '',
+      '## Next steps',
+      '- [ ] Read [[Welcome]]',
+      '- [ ] Explore the [[Knowledge Graph]]',
+      '- [ ] Ask TracesAI in the Chat panel to summarize or edit your notes',
+      '',
+    ].join('\n'),
+  },
+];
 
-// Ensure default vault directory exists so first boot doesn't crash
-fs.mkdirSync(vaultPath, { recursive: true });
+function seedDefaultVault(dir: string) {
+  fs.mkdirSync(dir, { recursive: true });
+  for (const note of STARTER_NOTES) {
+    const fullPath = path.join(dir, ...note.relativePath.split('/'));
+    fs.mkdirSync(path.dirname(fullPath), { recursive: true });
+    if (!fs.existsSync(fullPath)) {
+      fs.writeFileSync(fullPath, note.content, 'utf-8');
+    }
+  }
+}
 
+function resolveInitialVaultPath(): string {
+  // TRACES_VAULT_DIR lets automated checks point the app at a scratch vault
+  // instead of the user's notes. Never seed starter notes into an explicit vault.
+  if (process.env.TRACES_VAULT_DIR) {
+    const explicit = path.resolve(process.env.TRACES_VAULT_DIR);
+    fs.mkdirSync(explicit, { recursive: true });
+    return explicit;
+  }
+
+  const settings = loadSettings();
+  const saved = typeof settings.vaultPath === 'string' ? settings.vaultPath.trim() : '';
+  if (saved) {
+    const resolvedSaved = path.resolve(saved);
+    try {
+      if (fs.existsSync(resolvedSaved) && fs.statSync(resolvedSaved).isDirectory()) {
+        return resolvedSaved;
+      }
+    } catch {
+      // Fall back to default vault below if saved path is inaccessible.
+    }
+  }
+
+  const defaultVault = path.join(app.getPath('home'), 'Desktop', 'Traces Notes');
+  if (!fs.existsSync(defaultVault)) {
+    seedDefaultVault(defaultVault);
+  } else {
+    fs.mkdirSync(defaultVault, { recursive: true });
+  }
+  return defaultVault;
+}
+
+let vaultPath = '';
 let mainWindow: BrowserWindow | null = null;
 let isQuitting = false;
 let allowClose = false;
@@ -30,8 +113,9 @@ function createWindow() {
     height: Math.min(1100, height),
     minWidth: 1200,
     minHeight: 700,
-    titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 16, y: 16 },
+    ...(process.platform === 'darwin'
+      ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 16, y: 16 } }
+      : {}),
     backgroundColor: '#0a0a0f',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -41,7 +125,7 @@ function createWindow() {
     },
   });
 
-  const isDev = !app.isPackaged;
+  const isDev = !app.isPackaged && process.env.TRACES_DEV === '1';
   if (isDev) {
     mainWindow.webContents.openDevTools({ mode: 'detach' });
   }
@@ -126,6 +210,7 @@ function finishFlush(saved: boolean) {
 }
 
 app.whenReady().then(() => {
+  vaultPath = resolveInitialVaultPath();
   registerIpcHandlers(vaultPath);
   createWindow();
   void startVaultWatcher(vaultPath, () => mainWindow);
@@ -146,9 +231,14 @@ app.whenReady().then(() => {
 
     const selectedPath = result.filePaths[0];
 
-    // Update vault root in file-system module
+    // Update vault root in file-system module and persist for next launch
     vaultPath = selectedPath;
     setVaultRoot(selectedPath);
+    try {
+      persistVaultPath(selectedPath);
+    } catch (err) {
+      console.error('Failed to persist vault path:', err);
+    }
 
     // Cold restart: new vault requires full cache reset
     await stopVaultWatcher();

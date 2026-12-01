@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { useVaultStore } from '@/stores/vault-store';
 import { useEditorStore } from '@/stores/editor-store';
@@ -10,19 +10,35 @@ import { useForceGraph } from './useForceGraph';
 import { NeuralNode } from './NeuralNode';
 import { Synapse } from './Synapse';
 import type { GraphNode } from '@/types';
-import { useRef } from 'react';
 import * as THREE from 'three';
 import type { GraphControlsRef } from './graph-controls';
 import { followCameraTarget } from './camera-follow';
 
+const _nodeTarget = new THREE.Vector3();
+const _camOffset = new THREE.Vector3(0, 0, 40);
+const _camGoal = new THREE.Vector3();
+
 export function GraphScene({ controlsRef }: { controlsRef?: GraphControlsRef }) {
-  const { graphData } = useVaultStore();
-  const { openFile } = useEditorStore();
-  const { hoveredNode, selectedNode, setSelectedNode, settings } = useGraphStore();
-  const { setActiveFile } = useVaultStore();
+  const graphData = useVaultStore((s) => s.graphData);
+  const setActiveFile = useVaultStore((s) => s.setActiveFile);
+  const openFile = useEditorStore((s) => s.openFile);
+  const hoveredNode = useGraphStore((s) => s.hoveredNode);
+  const selectedNode = useGraphStore((s) => s.selectedNode);
+  const setSelectedNode = useGraphStore((s) => s.setSelectedNode);
+  const nodeSize = useGraphStore((s) => s.settings.nodeSize);
+  const showLabels = useGraphStore((s) => s.settings.showLabels);
+  const lineThickness = useGraphStore((s) => s.settings.lineThickness);
+  const lineColor = useGraphStore((s) => s.settings.lineColor);
   const { getPositions } = useForceGraph(graphData.nodes, graphData.edges);
   const cameraTargetPosRef = useRef<THREE.Vector3 | null>(null);
   const cameraLerpFrames = useRef(0);
+
+  useEffect(() => {
+    if (!selectedNode) {
+      cameraTargetPosRef.current = null;
+      cameraLerpFrames.current = 0;
+    }
+  }, [selectedNode]);
 
   // Build adjacency map for connected-node highlighting
   const adjacencyMap = useMemo(() => {
@@ -70,31 +86,34 @@ export function GraphScene({ controlsRef }: { controlsRef?: GraphControlsRef }) 
   useFrame((state) => {
     const { camera } = state;
 
-    // When a node is selected, smoothly animate the camera toward it
-    if (selectedNode) {
-      const pos = getPositions().get(selectedNode);
-      if (pos) {
-        const target = new THREE.Vector3(pos.x, pos.y, pos.z);
-        cameraTargetPosRef.current = followCameraTarget(
-          cameraTargetPosRef.current,
-          target,
-          cameraLerpFrames
-        );
-      }
+    // Immediately stop active fly-to when deselected
+    if (!selectedNode) {
+      cameraTargetPosRef.current = null;
+      return;
+    }
+
+    const pos = getPositions().get(selectedNode);
+    if (pos) {
+      _nodeTarget.set(pos.x, pos.y, pos.z);
+      cameraTargetPosRef.current = followCameraTarget(
+        cameraTargetPosRef.current,
+        _nodeTarget,
+        cameraLerpFrames
+      );
     }
 
     if (cameraTargetPosRef.current && cameraLerpFrames.current < 60) {
       cameraLerpFrames.current++;
       const t = cameraLerpFrames.current / 60;
       const eased = 1 - Math.pow(1 - t, 3); // cubic ease-out
-      
+
       if (controlsRef?.current) {
         // Move OrbitControls target to node
         controlsRef.current.target.lerp(cameraTargetPosRef.current, eased * 0.1);
-        
+
         // Optionally move camera closer, but let OrbitControls handle rotation
-        const camTarget = cameraTargetPosRef.current.clone().add(new THREE.Vector3(0, 0, 40));
-        camera.position.lerp(camTarget, eased * 0.05);
+        _camGoal.copy(cameraTargetPosRef.current).add(_camOffset);
+        camera.position.lerp(_camGoal, eased * 0.05);
         controlsRef.current.update();
       }
     }
@@ -115,8 +134,8 @@ export function GraphScene({ controlsRef }: { controlsRef?: GraphControlsRef }) 
             getPositions={getPositions}
             sourceCategory={categoryMap.get(edge.source) || 'archive'}
             highlighted={highlighted}
-            lineThickness={settings.lineThickness}
-            lineColor={settings.lineColor}
+            lineThickness={lineThickness}
+            lineColor={lineColor}
           />
         );
       })}
@@ -129,8 +148,8 @@ export function GraphScene({ controlsRef }: { controlsRef?: GraphControlsRef }) 
           getPositions={getPositions}
           isConnected={connectedToHovered(node.id)}
           onSelect={handleSelect}
-          nodeSize={settings.nodeSize}
-          showLabels={settings.showLabels}
+          nodeSize={nodeSize}
+          showLabels={showLabels}
         />
       ))}
     </>

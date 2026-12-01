@@ -11,10 +11,14 @@ import { ParticleScene } from './ParticleScene';
 
 import { BackgroundField } from './BackgroundField';
 import { GraphEmptyState } from './GraphEmptyState';
+import { usePrefersReducedMotion } from './usePrefersReducedMotion';
 import { useGraphStore } from '@/stores/graph-store';
 import { useVaultStore } from '@/stores/vault-store';
 import * as THREE from 'three';
 import type { GraphControls, GraphControlsRef } from './graph-controls';
+
+const _zoomDir = new THREE.Vector3();
+const _zoomTargetPos = new THREE.Vector3();
 
 /** Reset orbit camera when switching Galaxy / Terrain / Cluster / Particle. */
 function ResetFramingOnViewChange({
@@ -51,7 +55,7 @@ function CameraController({
   const zoomDistance = useGraphStore((state) => state.zoomDistance);
   const { camera } = useThree();
   const prevZoomRef = useRef(zoomDistance);
-  
+
   useFrame(() => {
     if (!controlsRef.current || zoomDistance === prevZoomRef.current) return;
     const currentDist = camera.position.distanceTo(controlsRef.current.target);
@@ -61,11 +65,17 @@ function CameraController({
       return;
     }
     zoomAnimatingRef.current = true;
-    const dir = camera.position.clone().sub(controlsRef.current.target).normalize();
+    _zoomDir.copy(camera.position).sub(controlsRef.current.target);
+    if (_zoomDir.lengthSq() < 1e-6) {
+      _zoomDir.set(0, 0, 1);
+    } else {
+      _zoomDir.normalize();
+    }
     const newDist = currentDist + (zoomDistance - currentDist) * 0.1;
 
     if (Math.abs(zoomDistance - currentDist) > 0.5) {
-      camera.position.copy(controlsRef.current.target.clone().add(dir.multiplyScalar(newDist)));
+      _zoomTargetPos.copy(controlsRef.current.target).addScaledVector(_zoomDir, newDist);
+      camera.position.copy(_zoomTargetPos);
       controlsRef.current.update();
     } else {
       prevZoomRef.current = zoomDistance;
@@ -77,9 +87,12 @@ function CameraController({
 }
 
 export function KnowledgeGraph() {
-  const settings = useGraphStore((state) => state.settings);
+  const lowPowerMode = useGraphStore((state) => state.settings.lowPowerMode);
+  const autoRotate = useGraphStore((state) => state.settings.autoRotate);
+  const rotateSpeed = useGraphStore((state) => state.settings.rotateSpeed);
   const viewMode = useGraphStore((state) => state.viewMode);
   const hasNotes = useVaultStore((state) => state.graphData.nodes.length > 0);
+  const prefersReducedMotion = usePrefersReducedMotion();
   const controlsRef = useRef<GraphControls>(null);
   const zoomAnimatingRef = useRef(false);
 
@@ -90,17 +103,17 @@ export function KnowledgeGraph() {
     <div className="w-full h-full relative">
       <Canvas
         camera={{ position: [0, 0, 160], fov: 60, near: 0.1, far: 2000 }}
-        gl={{ antialias: !settings.lowPowerMode, alpha: false }}
-        dpr={settings.lowPowerMode ? [1, 1] : undefined}
+        gl={{ antialias: !lowPowerMode, alpha: false }}
+        dpr={lowPowerMode ? [1, 1] : undefined}
         scene={{ background: bgColor }}
         onPointerMissed={() => {
           useGraphStore.getState().setSelectedNode(null);
           useGraphStore.getState().setCameraTarget(null);
         }}
       >
-        <ambientLight intensity={0.3} />
-        <pointLight position={[80, 80, 80]} color="#aabbff" intensity={0.3} />
-        <pointLight position={[-60, -40, 60]} color="#8899dd" intensity={0.2} />
+        <ambientLight intensity={0.35} />
+        <pointLight position={[80, 80, 80]} color="#aabbff" intensity={0.35} />
+        <pointLight position={[-60, -40, 60]} color="#8899dd" intensity={0.25} />
 
         <BackgroundField />
 
@@ -113,27 +126,29 @@ export function KnowledgeGraph() {
           minDistance={10}
           maxDistance={1000}
           enablePan={true}
-          autoRotate={settings.autoRotate}
-          autoRotateSpeed={settings.rotateSpeed}
+          autoRotate={autoRotate && !prefersReducedMotion}
+          autoRotateSpeed={rotateSpeed}
           onChange={() => {
             if (zoomAnimatingRef.current) return;
             const controls = controlsRef.current;
             if (!controls) return;
             const distance = controls.object.position.distanceTo(controls.target);
-            useGraphStore.setState({ zoomDistance: distance });
+            if (Math.abs(distance - useGraphStore.getState().zoomDistance) > 0.25) {
+              useGraphStore.setState({ zoomDistance: distance });
+            }
           }}
         />
 
         <CameraController controlsRef={controlsRef} zoomAnimatingRef={zoomAnimatingRef} />
         <ResetFramingOnViewChange viewMode={viewMode} controlsRef={controlsRef} />
-        
+
         {viewMode === 'galaxy' && <GraphScene controlsRef={controlsRef} />}
         {viewMode === 'terrain' && <TerrainScene controlsRef={controlsRef} />}
         {viewMode === 'cluster' && <ClusterScene controlsRef={controlsRef} />}
         {viewMode === 'particle' && <ParticleScene controlsRef={controlsRef} />}
 
         {/* Bloom disabled in low power mode — post-processing is GPU-intensive */}
-        {!settings.lowPowerMode && (
+        {!lowPowerMode && (
           <EffectComposer>
             <Bloom
               luminanceThreshold={0.1}

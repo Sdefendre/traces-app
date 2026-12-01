@@ -1,11 +1,31 @@
 import { create } from 'zustand';
 import { electronAPI } from '../lib/electron-api';
-import { BYO_DEFAULT_MODEL, isByoAgentId, type ByoAgentId } from '../../shared/byo-agents';
+import { BYO_AGENT_IDS, BYO_DEFAULT_MODEL, isByoAgentId, type ByoAgentId } from '../../shared/byo-agents';
 
 export type ApiProvider = 'ollama' | 'openai' | 'anthropic' | 'xai' | 'google';
-export type Provider = ApiProvider | ByoAgentId;
+export type Provider = ApiProvider | ByoAgentId | 'chatgpt';
 export { BYO_DEFAULT_MODEL, isByoAgentId };
 export type { ByoAgentId };
+
+export const VALID_PROVIDERS: readonly Provider[] = [
+  'chatgpt',
+  'ollama',
+  'openai',
+  'anthropic',
+  'xai',
+  'google',
+  ...BYO_AGENT_IDS,
+];
+
+export function isValidProvider(value: unknown): value is Provider {
+  return typeof value === 'string' && (VALID_PROVIDERS as readonly string[]).includes(value);
+}
+
+export const CHATGPT_AUTH_CHANGED_EVENT = 'traces:chatgpt-auth-changed';
+
+export function hasConfiguredApiKeys(settings: AppSettings): boolean {
+  return Object.values(settings.apiKeys).some((key) => key.trim().length > 0);
+}
 
 export type VoiceOption = 'alloy' | 'ash' | 'ballad' | 'coral' | 'echo' | 'sage' | 'shimmer' | 'verse';
 
@@ -37,6 +57,7 @@ export interface AppSettings {
   defaultModel: string;
   ollamaEndpoint: string;
   customSystemPrompt: string;
+  chatgptPlanConfirmed: boolean;
 
   // Voice
   voice: VoiceSettings;
@@ -85,6 +106,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   defaultModel: 'claude-opus-4-6',
   ollamaEndpoint: 'http://localhost:11434',
   customSystemPrompt: '',
+  chatgptPlanConfirmed: false,
 
   voice: { voiceProvider: 'openai', voice: 'verse', grokVoice: 'Ara', autoPlayResponses: true },
 
@@ -113,9 +135,47 @@ interface SettingsState {
   settings: AppSettings;
   loaded: boolean;
   loadSettings: () => Promise<void>;
-  updateSettings: (partial: Partial<AppSettings>) => void;
+  updateSettings: (partial: Partial<AppSettings>, options?: { immediate?: boolean }) => void;
   setApiKey: (provider: keyof AppSettings['apiKeys'], key: string) => void;
   toggleModel: (provider: keyof AppSettings['enabledModels'], model: string) => void;
+  setChatgptPlanConfirmed: (confirmed: boolean) => void;
+}
+
+const SAVE_DEBOUNCE_MS = 250;
+let pendingSaveTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingSavePayload: AppSettings | null = null;
+
+function scheduleSettingsSave(settings: AppSettings, immediate = false) {
+  pendingSavePayload = settings;
+  if (pendingSaveTimer !== null) {
+    clearTimeout(pendingSaveTimer);
+    pendingSaveTimer = null;
+  }
+  if (immediate) {
+    const payload = pendingSavePayload;
+    pendingSavePayload = null;
+    void electronAPI.saveSettings(payload as unknown as Record<string, unknown>);
+    return;
+  }
+  pendingSaveTimer = setTimeout(() => {
+    pendingSaveTimer = null;
+    if (!pendingSavePayload) return;
+    const payload = pendingSavePayload;
+    pendingSavePayload = null;
+    void electronAPI.saveSettings(payload as unknown as Record<string, unknown>);
+  }, SAVE_DEBOUNCE_MS);
+}
+
+/** Flush any debounced settings write to disk immediately (e.g. before quit or reload). */
+export async function flushPendingSettingsSave(): Promise<void> {
+  if (pendingSaveTimer !== null) {
+    clearTimeout(pendingSaveTimer);
+    pendingSaveTimer = null;
+  }
+  if (!pendingSavePayload) return;
+  const payload = pendingSavePayload;
+  pendingSavePayload = null;
+  await electronAPI.saveSettings(payload as unknown as Record<string, unknown>);
 }
 
 export const useSettingsStore = create<SettingsState>((set, get) => ({
@@ -123,6 +183,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   loaded: false,
 
   loadSettings: async () => {
+    await flushPendingSettingsSave();
     const saved = await electronAPI.loadSettings();
     if (saved && Object.keys(saved).length > 0) {
       const merged = { ...DEFAULT_SETTINGS, ...saved } as AppSettings;
@@ -142,17 +203,22 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
           ...(saved as Record<string, unknown>).graphVisual as AppSettings['graphVisual'],
         };
       }
+      if (!isValidProvider(merged.defaultProvider)) {
+        merged.defaultProvider = DEFAULT_SETTINGS.defaultProvider;
+        merged.defaultModel = DEFAULT_SETTINGS.defaultModel;
+      }
+      merged.chatgptPlanConfirmed = Boolean(merged.chatgptPlanConfirmed);
       set({ settings: merged, loaded: true });
     } else {
       set({ loaded: true });
     }
   },
 
-  updateSettings: (partial) => {
+  updateSettings: (partial, options) => {
     const current = get().settings;
     const updated = { ...current, ...partial };
     set({ settings: updated });
-    electronAPI.saveSettings(updated as unknown as Record<string, unknown>);
+    scheduleSettingsSave(updated, options?.immediate);
   },
 
   setApiKey: (provider, key) => {
@@ -162,7 +228,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       apiKeys: { ...current.apiKeys, [provider]: key },
     };
     set({ settings: updated });
-    electronAPI.saveSettings(updated as unknown as Record<string, unknown>);
+    scheduleSettingsSave(updated);
   },
 
   toggleModel: (provider, model) => {
@@ -181,11 +247,18 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       newSettings.defaultModel = updated[0] ?? '';
     }
     set({ settings: newSettings });
-    electronAPI.saveSettings(newSettings as unknown as Record<string, unknown>);
+    scheduleSettingsSave(newSettings);
+  },
+
+  setChatgptPlanConfirmed: (confirmed) => {
+    const current = get().settings;
+    const updated: AppSettings = { ...current, chatgptPlanConfirmed: confirmed };
+    set({ settings: updated });
+    scheduleSettingsSave(updated, true);
   },
 }));
 
-/** Enabled models for a provider; BYO agents and Ollama are not gated by the enabled list. */
+/** Enabled models for a provider; ChatGPT, BYO agents, and Ollama are not gated by the enabled list. */
 export function getEnabledModelsFor(settings: AppSettings, provider: Provider): string[] | null {
   switch (provider) {
     case 'openai':
@@ -194,6 +267,7 @@ export function getEnabledModelsFor(settings: AppSettings, provider: Provider): 
     case 'google':
       return settings.enabledModels[provider];
     case 'ollama':
+    case 'chatgpt':
       return null;
     default:
       if (isByoAgentId(provider)) return null;
@@ -204,9 +278,18 @@ export function getEnabledModelsFor(settings: AppSettings, provider: Provider): 
 /** Pick a valid default model when switching the default provider in Settings. */
 export function resolveDefaultModelForProvider(
   settings: AppSettings,
-  nextProvider: Provider
+  nextProvider: Provider,
+  chatgptModels?: readonly { slug: string }[],
 ): string {
   if (isByoAgentId(nextProvider)) return BYO_DEFAULT_MODEL;
+  if (nextProvider === 'chatgpt') {
+    if (chatgptModels && chatgptModels.length > 0) {
+      return chatgptModels.some((m) => m.slug === settings.defaultModel)
+        ? settings.defaultModel
+        : chatgptModels[0].slug;
+    }
+    return '';
+  }
   const enabled = getEnabledModelsFor(settings, nextProvider);
   if (enabled === null) return '';
   return enabled.includes(settings.defaultModel) ? settings.defaultModel : (enabled[0] ?? '');

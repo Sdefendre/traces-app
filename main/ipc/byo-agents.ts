@@ -178,16 +178,24 @@ async function resolveBinary(name: string): Promise<string | null> {
   const fromShell = await resolveFromLoginShell(name);
   if (fromShell && isExecutable(fromShell)) return fromShell;
 
+  const candidates =
+    process.platform === 'win32'
+      ? [name, `${name}.cmd`, `${name}.exe`, `${name}.bat`]
+      : [name];
+
   for (const dir of extraBinDirs()) {
-    const candidate = path.join(dir, name);
-    if (isExecutable(candidate)) return candidate;
+    for (const candidateName of candidates) {
+      const candidate = path.join(dir, candidateName);
+      if (isExecutable(candidate)) return candidate;
+    }
   }
   return null;
 }
 
 async function resolveFromLoginShell(name: string): Promise<string | null> {
   const isWindows = process.platform === 'win32';
-  const command = isWindows ? 'where.exe' : '/bin/bash';
+  const shell = process.env.SHELL || (process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash');
+  const command = isWindows ? 'where.exe' : shell;
   const args = isWindows ? [name] : ['-lc', `command -v ${shellQuote(name)}`];
   try {
     const result = await runCommand({ command, args, timeoutMs: 8_000, env: process.env });
@@ -204,17 +212,25 @@ async function resolveFromLoginShell(name: string): Promise<string | null> {
 
 function extraBinDirs(): string[] {
   const home = os.homedir();
-  const dirs = [
-    '/opt/homebrew/bin',
-    '/usr/local/bin',
-    '/usr/bin',
-    path.join(home, '.local', 'bin'),
-    path.join(home, '.npm-global', 'bin'),
-    path.join(home, 'n', 'bin'),
-    path.join(home, '.volta', 'bin'),
-    path.join(home, '.asdf', 'shims'),
-    path.join(home, '.cargo', 'bin'),
-  ];
+  const dirs =
+    process.platform === 'win32'
+      ? [
+          path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'npm'),
+          path.join(home, '.local', 'bin'),
+          path.join(home, '.volta', 'bin'),
+          path.join(home, '.cargo', 'bin'),
+        ]
+      : [
+          '/opt/homebrew/bin',
+          '/usr/local/bin',
+          '/usr/bin',
+          path.join(home, '.local', 'bin'),
+          path.join(home, '.npm-global', 'bin'),
+          path.join(home, 'n', 'bin'),
+          path.join(home, '.volta', 'bin'),
+          path.join(home, '.asdf', 'shims'),
+          path.join(home, '.cargo', 'bin'),
+        ];
   const pathValue = process.env.PATH ?? '';
   for (const dir of pathValue.split(path.delimiter)) {
     if (dir) dirs.push(dir);
@@ -224,7 +240,8 @@ function extraBinDirs(): string[] {
 
 function isExecutable(filePath: string): boolean {
   try {
-    fs.accessSync(filePath, fs.constants.X_OK);
+    const mode = process.platform === 'win32' ? fs.constants.R_OK : fs.constants.X_OK;
+    fs.accessSync(filePath, mode);
     return fs.statSync(filePath).isFile();
   } catch {
     return false;
@@ -262,12 +279,13 @@ async function launchLogin(binary: string, args: string[]): Promise<string> {
     const resolved = await resolveBinary(terminal.command);
     if (!resolved) continue;
     try {
-      await runCommand({
-        command: resolved,
-        args: terminal.args,
-        timeoutMs: 10_000,
+      const child = spawn(resolved, terminal.args, {
+        detached: true,
+        stdio: 'ignore',
         env: sanitizedEnv(),
       });
+      child.on('error', () => {});
+      child.unref();
       return 'A terminal opened. Finish sign-in there, then click Recheck.';
     } catch {
       continue;
@@ -290,10 +308,13 @@ function runCommand(input: {
   env: NodeJS.ProcessEnv;
 }): Promise<CommandResult> {
   return new Promise((resolve, reject) => {
+    const needsShell =
+      process.platform === 'win32' && /\.(cmd|bat)$/i.test(input.command);
     const child = spawn(input.command, input.args, {
       cwd: input.cwd,
       env: input.env,
       stdio: ['ignore', 'pipe', 'pipe'],
+      ...(needsShell ? { shell: true } : {}),
     });
     let stdout = '';
     let stderr = '';

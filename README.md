@@ -26,7 +26,7 @@ Preview renders headings, bold, italic, inline code, fenced blocks, bullets, and
 
 Click a wiki-link to open that note. If several notes share the name, Files search filters to those notes so you can pick one. It does not guess or create a duplicate.
 
-Change the `# Title` heading and the file renames after 1.5 seconds. The file tree, tab, and breadcrumb follow.
+Change the `# Title` heading and the file renames after 1.5 seconds. The file tree and open tab follow.
 
 Closing the window or quitting saves open notes first. If a save is stuck, the app continues after a few seconds. If a save fails, it asks before closing.
 
@@ -38,7 +38,7 @@ The speech-bubble button in the Notes header (tooltip: Open AI Chat) opens Chat 
 
 Gear icon, bottom left. Escape closes it.
 
-- **AI & Models.** Sign in with Codex, Grok CLI, or Claude. API keys for Anthropic, OpenAI, Google, and xAI. Ollama endpoint. Checkboxes for which models show in the chat picker. Default provider and model. Custom system prompt. Voice provider (OpenAI or Grok), voice name, and auto-play.
+- **AI & Models.** One-click **Continue with ChatGPT** sign-in (with account switching and usage link). Sign in with Codex, Grok CLI, or Claude. API keys for Anthropic, OpenAI, Google, and xAI. Ollama endpoint. Checkboxes for which models show in the chat picker. Default provider and model. Custom system prompt. Voice provider (OpenAI or Grok), voice name, and auto-play.
 - **Editor.** Font size, light or dark, spell check.
 - **Graph.** Node size, labels, line thickness, auto-rotate, rotate speed, line color, low-power rendering.
 - **General.** Vault path, startup behavior, clear chat on close.
@@ -49,11 +49,12 @@ Settings write to `settings.json` in the Electron user data directory.
 
 TracesAI talks to the provider you pick.
 
+- **ChatGPT.** One-click **Continue with ChatGPT** sign-in using your ChatGPT Plus, Pro, Team, or Enterprise plan via official OpenAI OAuth. No API key or CLI install required.
 - **Codex, Grok CLI, and Claude.** Sign in with the account already on your machine.
 - **Ollama.** Local models. No API key.
 - **Anthropic, OpenAI, Google, xAI.** API key.
 
-The assistant knows which model it is. API-key providers get file tools (read, write, edit, search, delete). Signed-in CLIs run in the vault and can edit notes there.
+The assistant knows which model it is. ChatGPT and API-key providers get file tools (read, write, edit, search, delete). Signed-in CLIs run in the vault and can edit notes there.
 
 The mic in Chat starts a voice session. OpenAI Realtime needs an OpenAI key. Grok needs an xAI key. Switch GPT/Grok next to the mic. Settings > AI & Models picks the voice and whether replies auto-play.
 
@@ -90,7 +91,7 @@ Panels use frosted glass on shadcn/ui, with glass and gradient button variants.
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org/) 22 (CI and GitHub release builds use 22; Node 18 or newer may still run locally)
+- [Node.js](https://nodejs.org/) `>=22.23.4`
 - [pnpm](https://pnpm.io/) 10
 - [Ollama](https://ollama.ai/) (optional, for local models)
 - Codex CLI, Grok CLI, or Claude Code (optional, to sign in with your own agent account)
@@ -124,6 +125,14 @@ pnpm test
 
 `pnpm test` runs the unit scripts under `scripts/verify-*.ts` (editor store, wiki-links, note stats, API errors, BYO agents, particle layout, WebMCP). GitHub Actions runs the same lint, typecheck, tests, and build on every push and pull request.
 
+### Continue with ChatGPT
+
+Use your ChatGPT Plus, Pro, Team, or Enterprise plan directly inside Traces via official OpenAI Sign in with ChatGPT OAuth — no API key or CLI install required.
+
+1. Click **Continue with ChatGPT** in the Chat empty state or under **Settings > AI & Models**.
+2. Complete sign-in in your browser and return to Traces.
+3. Pick any model under **ChatGPT** in the Chat model picker. Manage plan usage or switch accounts anytime from **Settings > AI & Models** or the composer footer.
+
 ### Sign in with Codex, Grok CLI, or Claude
 
 Traces does not ship API keys or store CLI tokens. You sign in with the CLI already installed on your computer.
@@ -143,7 +152,9 @@ API-key providers still work the same way as before.
 
 ### API keys
 
-API keys go in **Settings > AI & Models**. Or create a `.env.local` file in the project root:
+In the desktop app, enter API keys in **Settings > AI & Models**. Keys are encrypted at rest with the OS keychain (Electron `safeStorage`) inside `settings.json`.
+
+If you run the Next.js dev API routes outside Electron, you can alternatively put keys in a `.env.local` file in the project root:
 
 ```
 OPENAI_API_KEY=

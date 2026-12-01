@@ -9,7 +9,7 @@ import { useEditorStore } from '@/stores/editor-store';
 import { normalizeRelativePath } from '@/lib/paths';
 import { consumePendingRename } from '@/lib/pending-renames';
 import { SEARCH_NOTES_EVENT } from '@/lib/webmcp';
-import { useSettingsStore } from '@/stores/settings-store';
+import { useSettingsStore, flushPendingSettingsSave } from '@/stores/settings-store';
 import { FileTree } from '@/components/sidebar/FileTree';
 import { KnowledgeGraph } from '@/components/graph/KnowledgeGraph';
 import { ViewToggle } from '@/components/graph/ViewToggle';
@@ -32,7 +32,11 @@ const CHAT_MAX_WIDTH = 800;
 
 export function AppShell() {
   useWebMcpTools();
-  const { loadVault, setGraphData, refreshFiles, loading } = useVaultStore();
+  const loadVault = useVaultStore((s) => s.loadVault);
+  const setGraphData = useVaultStore((s) => s.setGraphData);
+  const refreshFiles = useVaultStore((s) => s.refreshFiles);
+  const loading = useVaultStore((s) => s.loading);
+  const hasFiles = useVaultStore((s) => s.files.length > 0);
   const {
     sidebarWidth,
     editorWidth,
@@ -53,10 +57,13 @@ export function AppShell() {
   const zoomIn = useGraphStore((state) => state.zoomIn);
   const zoomOut = useGraphStore((state) => state.zoomOut);
   const { loadSettings, settings, loaded } = useSettingsStore();
+  const collapsedStripRef = useRef<HTMLDivElement>(null);
   const editorDividerRef = useRef<HTMLDivElement>(null);
   const sidebarDividerRef = useRef<HTMLDivElement>(null);
   const chatDividerRef = useRef<HTMLDivElement>(null);
   const graphPanelRef = useRef<HTMLDivElement>(null);
+  const editorPanelRef = useRef<HTMLDivElement>(null);
+  const chatPanelRef = useRef<HTMLDivElement>(null);
   const [editorDividerHover, setEditorDividerHover] = useState(false);
   const [sidebarDividerHover, setSidebarDividerHover] = useState(false);
   const [chatDividerHover, setChatDividerHover] = useState(false);
@@ -79,6 +86,9 @@ export function AppShell() {
 
       // Only handle Cmd (Mac) / Ctrl (Win) combos
       if (!(e.metaKey || e.ctrlKey)) return;
+
+      // Ignore workspace shortcuts (including Cmd+\) while Settings modal is open.
+      if (useUIStore.getState().settingsOpen) return;
 
       // Fullscreen hides the other panels. Don't collapse them from here.
       if (useUIStore.getState().graphFullscreen && e.key !== '\\') return;
@@ -161,8 +171,15 @@ export function AppShell() {
 
     const { startupBehavior, lastNotePath } = settings;
     if (startupBehavior === 'lastNote' && lastNotePath) {
-      useVaultStore.getState().setActiveFile(lastNotePath);
-      void useEditorStore.getState().openFile(lastNotePath);
+      const normalizedLast = normalizeRelativePath(lastNotePath);
+      if (useVaultStore.getState().files.includes(normalizedLast)) {
+        useVaultStore.getState().setActiveFile(normalizedLast);
+        void useEditorStore.getState().openFile(normalizedLast);
+      }
+    } else if (startupBehavior === 'empty') {
+      useVaultStore.getState().setActiveFile(null);
+      useEditorStore.getState().clearTabs();
+      useUIStore.setState({ graphCollapsed: true, editorCollapsed: false, chatOpen: false });
     }
   }, [loaded, loading, settings]);
 
@@ -195,6 +212,7 @@ export function AppShell() {
     });
 
     const unsubQuit = electronAPI.onBeforeQuit(async () => {
+      await flushPendingSettingsSave();
       return useEditorStore.getState().saveAllDirty();
     });
 
@@ -205,18 +223,56 @@ export function AppShell() {
     };
   }, [refreshFiles, setGraphData]);
 
-  /** How much wider a neighbouring panel may grow before the graph drops below its minimum. */
-  const graphSlack = useCallback(() => {
-    const graphWidth = graphPanelRef.current?.getBoundingClientRect().width;
-    if (graphWidth === undefined || useUIStore.getState().graphCollapsed) return Number.POSITIVE_INFINITY;
-    return Math.max(0, graphWidth - GRAPH_MIN_WIDTH);
+  /** Remaining slack on whichever panel is currently acting as the flexible filler. */
+  const flexPanelSlack = useCallback((dragging: 'sidebar' | 'editor' | 'chat') => {
+    const s = useUIStore.getState();
+    if (!s.graphCollapsed) {
+      const w = graphPanelRef.current?.getBoundingClientRect().width;
+      return w === undefined ? Number.POSITIVE_INFINITY : Math.max(0, w - GRAPH_MIN_WIDTH);
+    }
+    if (!s.editorCollapsed && dragging !== 'editor') {
+      const w = editorPanelRef.current?.getBoundingClientRect().width;
+      return w === undefined ? Number.POSITIVE_INFINITY : Math.max(0, w - EDITOR_MIN_WIDTH);
+    }
+    if (s.chatOpen && dragging !== 'chat') {
+      const w = chatPanelRef.current?.getBoundingClientRect().width;
+      return w === undefined ? Number.POSITIVE_INFINITY : Math.max(0, w - CHAT_MIN_WIDTH);
+    }
+    return Number.POSITIVE_INFINITY;
+  }, []);
+
+  /** Maximum width for the dragged panel without crushing any other visible panel below its minimum. */
+  const viewportCapFor = useCallback((dragging: 'sidebar' | 'editor' | 'chat') => {
+    const s = useUIStore.getState();
+    const hasStrip = s.sidebarCollapsed || s.graphCollapsed || s.editorCollapsed || !s.chatOpen;
+    const stripW = hasStrip ? (collapsedStripRef.current?.getBoundingClientRect().width ?? 75) : 0;
+    const chatIsFlex = s.chatOpen && s.graphCollapsed && s.editorCollapsed;
+    const dividersCount =
+      (!s.sidebarCollapsed ? 1 : 0) +
+      (!s.editorCollapsed && !s.graphCollapsed ? 1 : 0) +
+      (s.chatOpen && !chatIsFlex ? 1 : 0);
+
+    let otherMins = stripW + dividersCount * 4;
+    if (!s.sidebarCollapsed && dragging !== 'sidebar') otherMins += SIDEBAR_MIN_WIDTH;
+    if (!s.graphCollapsed) otherMins += GRAPH_MIN_WIDTH;
+    if (!s.editorCollapsed && dragging !== 'editor') otherMins += EDITOR_MIN_WIDTH;
+    if (s.chatOpen && dragging !== 'chat') otherMins += CHAT_MIN_WIDTH;
+
+    return Math.max(0, window.innerWidth - otherMins);
   }, []);
 
   const handleEditorDividerDrag = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
     const startX = e.clientX;
     const startWidth = useUIStore.getState().editorWidth;
-    const maxWidth = Math.min(Math.floor(window.innerWidth * 0.8), startWidth + graphSlack());
+    const maxWidth = Math.max(
+      EDITOR_MIN_WIDTH,
+      Math.min(
+        Math.floor(window.innerWidth * 0.8),
+        startWidth + flexPanelSlack('editor'),
+        viewportCapFor('editor'),
+      ),
+    );
 
     setEditorDragging(true);
 
@@ -238,13 +294,20 @@ export function AppShell() {
     document.body.style.userSelect = 'none';
     document.addEventListener('mousemove', onMouseMove);
     document.addEventListener('mouseup', onMouseUp);
-  }, [graphSlack]);
+  }, [flexPanelSlack, viewportCapFor]);
 
   const handleSidebarDividerDrag = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
     const startX = e.clientX;
     const startWidth = useUIStore.getState().sidebarWidth;
-    const maxWidth = Math.min(SIDEBAR_MAX_WIDTH, startWidth + graphSlack());
+    const maxWidth = Math.max(
+      SIDEBAR_MIN_WIDTH,
+      Math.min(
+        SIDEBAR_MAX_WIDTH,
+        startWidth + flexPanelSlack('sidebar'),
+        viewportCapFor('sidebar'),
+      ),
+    );
 
     setSidebarDragging(true);
 
@@ -266,13 +329,20 @@ export function AppShell() {
     document.body.style.userSelect = 'none';
     document.addEventListener('mousemove', onMouseMove);
     document.addEventListener('mouseup', onMouseUp);
-  }, [graphSlack]);
+  }, [flexPanelSlack, viewportCapFor]);
 
   const handleChatDividerDrag = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
     const startX = e.clientX;
     const startWidth = useUIStore.getState().chatWidth;
-    const maxWidth = Math.min(CHAT_MAX_WIDTH, startWidth + graphSlack());
+    const maxWidth = Math.max(
+      CHAT_MIN_WIDTH,
+      Math.min(
+        CHAT_MAX_WIDTH,
+        startWidth + flexPanelSlack('chat'),
+        viewportCapFor('chat'),
+      ),
+    );
 
     setChatDragging(true);
 
@@ -294,7 +364,7 @@ export function AppShell() {
     document.body.style.userSelect = 'none';
     document.addEventListener('mousemove', onMouseMove);
     document.addEventListener('mouseup', onMouseUp);
-  }, [graphSlack]);
+  }, [flexPanelSlack, viewportCapFor]);
 
   if (loading) {
     return (
@@ -314,11 +384,18 @@ export function AppShell() {
         <ErrorBoundary>
           <KnowledgeGraph />
         </ErrorBoundary>
-        <ViewToggle useSafeArea />
-        <ShapePicker useSafeArea />
+        {hasFiles && <ViewToggle useSafeArea />}
+        {hasFiles && <ShapePicker useSafeArea />}
         <div className="fixed top-12 right-3 z-[120] flex gap-1 rounded-xl px-2 py-1.5 glass">
-          <Button variant="ghost" size="icon-xs" onClick={toggleGraphFullscreen} title="Exit fullscreen" className="titlebar-no-drag">
-            <X className="size-3.5" />
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            onClick={toggleGraphFullscreen}
+            title="Exit fullscreen"
+            aria-label="Exit fullscreen"
+            className="titlebar-no-drag"
+          >
+            <X className="size-3.5" aria-hidden="true" />
           </Button>
         </div>
       </div>
@@ -329,6 +406,7 @@ export function AppShell() {
   const graphVisible = !graphCollapsed;
   const editorVisible = !editorCollapsed;
   const chatVisible = chatOpen;
+  const hasCollapsedPanels = sidebarCollapsed || graphCollapsed || editorCollapsed || !chatOpen;
 
   // Dynamic flex: panels expand to fill space when graph is collapsed
   const editorFlex = editorVisible && !graphVisible;
@@ -337,197 +415,256 @@ export function AppShell() {
   // Collapsed tab strip — horizontal label with icon
   const CollapsedTab = ({ label, icon: Icon, onClick, title }: { label: string; icon: React.ComponentType<{ className?: string }>; onClick: () => void; title: string }) => (
     <button
+      type="button"
       onClick={onClick}
       title={title}
-      className="flex-shrink-0 flex items-center gap-1.5 cursor-pointer titlebar-no-drag relative z-[60] px-2 py-4 hover:bg-white/[0.04] transition-colors"
-      style={{
-        borderRight: '1px solid var(--glass-border)',
-      }}
+      aria-label={title}
+      className="flex-shrink-0 flex items-center gap-1.5 cursor-pointer titlebar-no-drag relative z-[60] px-2 py-4 hover:bg-white/[0.04] transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring"
     >
       <Icon className="size-3.5 text-muted-foreground shrink-0" />
       <span className="text-[11px] text-muted-foreground tracking-wider uppercase whitespace-nowrap">{label}</span>
     </button>
   );
 
+  const settingsGearButton = (
+    <button
+      type="button"
+      onClick={toggleSettings}
+      title="Settings"
+      aria-label="Open settings"
+      className="flex items-center justify-center size-8 rounded-lg titlebar-no-drag text-muted-foreground hover:text-foreground hover:bg-white/[0.06] transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring"
+      style={{
+        backgroundColor: settingsOpen ? 'rgba(255,255,255,0.08)' : 'transparent',
+      }}
+    >
+      <Settings className="size-4" aria-hidden="true" />
+    </button>
+  );
+
   return (
     <div className="flex h-screen overflow-hidden relative z-10">
-      <div className="fixed top-0 left-0 right-0 h-8 titlebar-drag z-40" />
+      <div
+        className="flex flex-1 min-w-0 h-full overflow-hidden relative"
+        inert={settingsOpen}
+      >
+        <div className="fixed top-0 left-0 right-0 h-8 titlebar-drag z-40" />
 
-      {/* Collapsed panel strip — vertical tabs on the left, aligned to the edge */}
-      {(sidebarCollapsed || graphCollapsed || editorCollapsed || !chatOpen) && (
-        <div className="flex-shrink-0 flex flex-col items-stretch gap-3 panel-glass" style={{ paddingTop: 52, paddingBottom: 56, minWidth: 75, borderRight: '1px solid var(--glass-border)' }}>
-          {sidebarCollapsed && (
-            <CollapsedTab label="Files" icon={ChevronRight} onClick={toggleSidebar} title="Expand sidebar" />
+        {/* Collapsed panel strip — vertical tabs on the left, with Settings gear anchored at bottom */}
+        {hasCollapsedPanels && (
+          <div
+            ref={collapsedStripRef}
+            className="flex-shrink-0 flex flex-col items-stretch justify-between panel-glass relative z-[46]"
+            style={{ paddingTop: 52, minWidth: 75, borderRight: '1px solid var(--glass-border)' }}
+          >
+            <div className="flex flex-col items-stretch gap-3">
+              {sidebarCollapsed && (
+                <CollapsedTab label="Files" icon={ChevronRight} onClick={toggleSidebar} title="Expand sidebar" />
+              )}
+              {graphCollapsed && (
+                <CollapsedTab label="Graph" icon={ChevronRight} onClick={toggleGraphCollapsed} title="Expand graph" />
+              )}
+              {editorCollapsed && (
+                <CollapsedTab label="Notes" icon={ChevronRight} onClick={toggleEditorCollapsed} title="Expand notes" />
+              )}
+              {!chatOpen && (
+                <CollapsedTab label="Chat" icon={ChevronRight} onClick={toggleChat} title="Expand chat" />
+              )}
+            </div>
+            <div className="pl-3 pb-3 pt-4 flex items-center">
+              {settingsGearButton}
+            </div>
+          </div>
+        )}
+
+        {/* Sidebar */}
+        {!sidebarCollapsed && (
+          <>
+            <div
+              className="panel-glass overflow-hidden relative z-[45]"
+              style={{
+                // Shrinks at half the rate of Notes/Chat so the search box stays readable.
+                flex: `0 0.5 ${sidebarWidth}px`,
+                minWidth: SIDEBAR_MIN_WIDTH,
+                borderRight: '1px solid var(--glass-border)',
+              }}
+            >
+              <FileTree />
+            </div>
+            <div
+              ref={sidebarDividerRef}
+              onMouseDown={handleSidebarDividerDrag}
+              onMouseEnter={() => setSidebarDividerHover(true)}
+              onMouseLeave={() => setSidebarDividerHover(false)}
+              className="flex-shrink-0 cursor-col-resize transition-colors relative z-[50]"
+              style={{
+                width: 4,
+                backgroundColor: sidebarDragging || sidebarDividerHover ? '#2383e2' : 'rgba(255,255,255,0.06)',
+              }}
+            >
+              <div className="absolute inset-y-0 -left-2 -right-2" />
+            </div>
+          </>
+        )}
+
+        {/* Graph — always flex-grow so layout never breaks; minWidth keeps its toolbars from overlapping */}
+        <div
+          ref={graphPanelRef}
+          className="relative transition-all duration-300 ease-in-out"
+          style={{
+            flex: '1 1 0%',
+            minWidth: graphCollapsed ? 0 : GRAPH_MIN_WIDTH,
+            overflow: graphCollapsed ? 'hidden' : 'visible',
+            maxWidth: graphCollapsed ? 0 : undefined,
+            opacity: graphCollapsed ? 0 : 1,
+            pointerEvents: graphCollapsed ? 'none' : 'auto',
+          }}
+        >
+          {/* Keep the 3D graph mounted under Settings so camera position is not lost.
+              visibility:hidden also hides drei HTML labels, which sit above z-[200]. */}
+          {!graphCollapsed && (
+            <div
+              className="absolute inset-0"
+              style={{ visibility: settingsOpen ? 'hidden' : 'visible' }}
+            >
+              <ErrorBoundary>
+                <KnowledgeGraph />
+              </ErrorBoundary>
+            </div>
           )}
-          {graphCollapsed && (
-            <CollapsedTab label="Graph" icon={ChevronRight} onClick={toggleGraphCollapsed} title="Expand graph" />
-          )}
-          {editorCollapsed && (
-            <CollapsedTab label="Notes" icon={ChevronRight} onClick={toggleEditorCollapsed} title="Expand notes" />
-          )}
-          {!chatOpen && (
-            <CollapsedTab label="Chat" icon={ChevronRight} onClick={toggleChat} title="Expand chat" />
+
+          {!graphCollapsed && !settingsOpen && hasFiles && <ViewToggle />}
+          {!graphCollapsed && !settingsOpen && hasFiles && <ShapePicker />}
+
+          {!graphCollapsed && !settingsOpen && (
+            <div className="absolute top-12 right-3 z-30 flex items-center gap-0.5 rounded-xl px-1.5 py-1 glass titlebar-no-drag">
+              {hasFiles && (
+                <>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={zoomOut}
+                    title="Zoom out"
+                    aria-label="Zoom out"
+                    className="text-muted-foreground hover:text-foreground"
+                  >
+                    <Minus className="size-3.5" aria-hidden="true" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={zoomIn}
+                    title="Zoom in"
+                    aria-label="Zoom in"
+                    className="text-muted-foreground hover:text-foreground"
+                  >
+                    <Plus className="size-3.5" aria-hidden="true" />
+                  </Button>
+                  <div className="w-px h-4 bg-white/10 mx-0.5" />
+                </>
+              )}
+
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                onClick={toggleGraphCollapsed}
+                title="Collapse graph panel"
+                aria-label="Collapse graph panel"
+                className="text-muted-foreground hover:text-foreground"
+              >
+                <ChevronLeft className="size-3.5" aria-hidden="true" />
+              </Button>
+              {hasFiles && (
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={toggleGraphFullscreen}
+                  title="Fullscreen"
+                  aria-label="Enter fullscreen graph"
+                  className="text-muted-foreground hover:text-foreground"
+                >
+                  <Maximize className="size-3.5" aria-hidden="true" />
+                </Button>
+              )}
+            </div>
           )}
         </div>
-      )}
 
-      {/* Sidebar */}
-      {!sidebarCollapsed && (
-        <>
+        {/* Editor resize divider */}
+        {!editorCollapsed && !graphCollapsed && (
           <div
-            className="panel-glass overflow-hidden relative z-[45]"
-            style={{
-              // Shrinks at half the rate of Notes/Chat so the search box stays readable.
-              flex: `0 0.5 ${sidebarWidth}px`,
-              minWidth: SIDEBAR_MIN_WIDTH,
-              borderRight: '1px solid var(--glass-border)',
-            }}
-          >
-            <FileTree />
-          </div>
-          <div
-            ref={sidebarDividerRef}
-            onMouseDown={handleSidebarDividerDrag}
-            onMouseEnter={() => setSidebarDividerHover(true)}
-            onMouseLeave={() => setSidebarDividerHover(false)}
-            className="flex-shrink-0 cursor-col-resize transition-colors relative"
+            ref={editorDividerRef}
+            onMouseDown={handleEditorDividerDrag}
+            onMouseEnter={() => setEditorDividerHover(true)}
+            onMouseLeave={() => setEditorDividerHover(false)}
+            className="flex-shrink-0 cursor-col-resize transition-colors relative z-[50]"
             style={{
               width: 4,
-              backgroundColor: sidebarDragging || sidebarDividerHover ? '#2383e2' : 'rgba(255,255,255,0.06)',
+              backgroundColor: editorDragging || editorDividerHover ? '#2383e2' : 'rgba(255,255,255,0.06)',
             }}
           >
             <div className="absolute inset-y-0 -left-2 -right-2" />
           </div>
-        </>
-      )}
+        )}
 
-      {/* Graph — always flex-grow so layout never breaks; minWidth keeps its toolbars from overlapping */}
-      <div
-        ref={graphPanelRef}
-        className="relative transition-all duration-300 ease-in-out"
-        style={{
-          flex: '1 1 0%',
-          minWidth: graphCollapsed ? 0 : GRAPH_MIN_WIDTH,
-          overflow: graphCollapsed ? 'hidden' : 'visible',
-          maxWidth: graphCollapsed ? 0 : undefined,
-          opacity: graphCollapsed ? 0 : 1,
-          pointerEvents: graphCollapsed ? 'none' : 'auto',
-        }}
-      >
-        {/* Keep the 3D graph mounted under Settings so camera position is not lost.
-            visibility:hidden also hides drei HTML labels, which sit above z-[200]. */}
-        {!graphCollapsed && (
+        {/* Editor */}
+        {!editorCollapsed && (
           <div
-            className="absolute inset-0"
-            style={{ visibility: settingsOpen ? 'hidden' : 'visible' }}
+            ref={editorPanelRef}
+            className="panel-glass overflow-hidden transition-all duration-300 ease-in-out relative z-[45]"
+            style={{
+              ...(editorFlex ? { flex: '1 1 0%' } : { flex: `0 1 ${editorWidth}px` }),
+              minWidth: EDITOR_MIN_WIDTH,
+              borderLeft: '1px solid var(--glass-border)',
+            }}
+          >
+            <EditorPanel />
+          </div>
+        )}
+
+        {/* Chat resize divider — show whenever chat is beside another panel */}
+        {chatOpen && !chatFlex && (
+          <div
+            ref={chatDividerRef}
+            onMouseDown={handleChatDividerDrag}
+            onMouseEnter={() => setChatDividerHover(true)}
+            onMouseLeave={() => setChatDividerHover(false)}
+            className="flex-shrink-0 cursor-col-resize transition-colors relative z-[50]"
+            style={{
+              width: 4,
+              backgroundColor: chatDragging || chatDividerHover ? '#2383e2' : 'rgba(255,255,255,0.06)',
+            }}
+          >
+            <div className="absolute inset-y-0 -left-2 -right-2" />
+          </div>
+        )}
+
+        {/* Chat Panel */}
+        {chatOpen && (
+          <div
+            ref={chatPanelRef}
+            className="panel-glass overflow-hidden relative z-[45]"
+            style={{
+              ...(chatFlex ? { flex: '1 1 0%' } : { flex: `0 1 ${chatWidth}px` }),
+              minWidth: CHAT_MIN_WIDTH,
+              borderLeft: '1px solid var(--glass-border)',
+            }}
           >
             <ErrorBoundary>
-              <KnowledgeGraph />
+              <ChatPanel />
             </ErrorBoundary>
           </div>
         )}
 
-        {!graphCollapsed && !settingsOpen && <ViewToggle />}
-        {!graphCollapsed && !settingsOpen && <ShapePicker />}
-
-        {!graphCollapsed && !settingsOpen && (
-          <div className="absolute top-12 right-3 z-30 flex items-center gap-0.5 rounded-xl px-1.5 py-1 glass titlebar-no-drag">
-            <Button variant="ghost" size="icon-sm" onClick={zoomOut} title="Zoom out" className="text-muted-foreground hover:text-foreground">
-              <Minus className="size-3.5" />
-            </Button>
-            <Button variant="ghost" size="icon-sm" onClick={zoomIn} title="Zoom in" className="text-muted-foreground hover:text-foreground">
-              <Plus className="size-3.5" />
-            </Button>
-
-            <div className="w-px h-4 bg-white/10 mx-0.5" />
-
-            <Button variant="ghost" size="icon-sm" onClick={toggleGraphCollapsed} title="Collapse graph panel" className="text-muted-foreground hover:text-foreground">
-              <ChevronLeft className="size-3.5" />
-            </Button>
-            <Button variant="ghost" size="icon-sm" onClick={toggleGraphFullscreen} title="Fullscreen" className="text-muted-foreground hover:text-foreground">
-              <Maximize className="size-3.5" />
-            </Button>
+        {/* Settings button in Sidebar footer when all 4 panels are open (no collapsed strip) */}
+        {!hasCollapsedPanels && (
+          <div className="fixed bottom-3 left-3 z-[60]">
+            {settingsGearButton}
           </div>
         )}
       </div>
 
-      {/* Editor resize divider */}
-      {!editorCollapsed && !graphCollapsed && (
-        <div
-          ref={editorDividerRef}
-          onMouseDown={handleEditorDividerDrag}
-          onMouseEnter={() => setEditorDividerHover(true)}
-          onMouseLeave={() => setEditorDividerHover(false)}
-          className="flex-shrink-0 cursor-col-resize transition-colors relative"
-          style={{
-            width: 4,
-            backgroundColor: editorDragging || editorDividerHover ? '#2383e2' : 'rgba(255,255,255,0.06)',
-          }}
-        >
-          <div className="absolute inset-y-0 -left-2 -right-2" />
-        </div>
-      )}
-
-      {/* Editor */}
-      {!editorCollapsed && (
-        <div
-          className="panel-glass overflow-hidden transition-all duration-300 ease-in-out relative z-[45]"
-          style={{
-            ...(editorFlex ? { flex: '1 1 0%' } : { flex: `0 1 ${editorWidth}px`, minWidth: EDITOR_MIN_WIDTH }),
-            borderLeft: '1px solid var(--glass-border)',
-          }}
-        >
-          <EditorPanel />
-        </div>
-      )}
-
-      {/* Chat resize divider — show whenever chat is beside another panel */}
-      {chatOpen && !chatFlex && (
-        <div
-          ref={chatDividerRef}
-          onMouseDown={handleChatDividerDrag}
-          onMouseEnter={() => setChatDividerHover(true)}
-          onMouseLeave={() => setChatDividerHover(false)}
-          className="flex-shrink-0 cursor-col-resize transition-colors relative"
-          style={{
-            width: 4,
-            backgroundColor: chatDragging || chatDividerHover ? '#2383e2' : 'rgba(255,255,255,0.06)',
-          }}
-        >
-          <div className="absolute inset-y-0 -left-2 -right-2" />
-        </div>
-      )}
-
-      {/* Chat Panel */}
-      {chatOpen && (
-        <div
-          className="panel-glass overflow-hidden relative z-[45]"
-          style={{
-            ...(chatFlex ? { flex: '1 1 0%' } : { flex: `0 1 ${chatWidth}px`, minWidth: CHAT_MIN_WIDTH }),
-            borderLeft: '1px solid var(--glass-border)',
-          }}
-        >
-          <ErrorBoundary>
-            <ChatPanel />
-          </ErrorBoundary>
-        </div>
-      )}
-
       {/* Settings overlay — full screen */}
       {settingsOpen && <SettingsPanel />}
-
-      {/* Settings button — sits above the notes count / collapsed tabs, not on top of them */}
-      <button
-        onClick={toggleSettings}
-        title="Settings"
-        className="fixed bottom-3 z-[60] flex items-center justify-center size-8 rounded-lg titlebar-no-drag text-muted-foreground hover:text-foreground hover:bg-white/[0.06] transition-colors"
-        style={{
-          left: sidebarCollapsed || graphCollapsed || editorCollapsed || !chatOpen ? 87 : 12,
-          backgroundColor: settingsOpen ? 'rgba(255,255,255,0.08)' : 'transparent',
-        }}
-      >
-        <Settings className="size-4" />
-      </button>
     </div>
   );
 }

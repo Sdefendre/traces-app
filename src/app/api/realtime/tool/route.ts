@@ -4,6 +4,10 @@ import path from 'path';
 import { replaceAllLiteral } from '../../../../../shared/replace-text';
 import { realpathInsideRoot } from '../../../../../shared/vault-guard';
 
+const IGNORE_DIRS = ['Google-Drive', 'node_modules'];
+const OPENAI_VOICES = ['alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse'];
+const GROK_VOICES = ['Ara', 'Rex', 'Sal', 'Eve', 'Leo'];
+
 function safePath(vaultRoot: string, filePath: string): Promise<string> {
   return realpathInsideRoot(vaultRoot, filePath);
 }
@@ -14,9 +18,9 @@ async function listFilesRecursive(dir: string, base?: string): Promise<string[]>
   const files: string[] = [];
 
   for (const entry of entries) {
+    if (entry.name.startsWith('.') || IGNORE_DIRS.includes(entry.name)) continue;
     const fullPath = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      if (entry.name.startsWith('.')) continue;
       const sub = await listFilesRecursive(fullPath, root);
       files.push(...sub);
     } else if (entry.isFile() && entry.name.endsWith('.md')) {
@@ -65,16 +69,39 @@ async function executeTool(
       return `File deleted: ${args.path}`;
     }
     case 'search_files': {
+      const query = typeof args.query === 'string' ? args.query.trim() : '';
+      if (!query) return 'Error: query is required';
+      const needle = query.toLowerCase();
       const files = await listFilesRecursive(vaultRoot);
       const results: string[] = [];
       for (const file of files) {
-        const fullPath = await safePath(vaultRoot, file);
-        const content = await fs.readFile(fullPath, 'utf-8');
-        if (content.toLowerCase().includes(args.query.toLowerCase())) {
-          results.push(file);
+        try {
+          const fullPath = await safePath(vaultRoot, file);
+          const content = await fs.readFile(fullPath, 'utf-8');
+          if (content.toLowerCase().includes(needle)) {
+            results.push(file);
+          }
+        } catch {
+          // Skip unreadable or vanished files during search
         }
       }
       return JSON.stringify(results);
+    }
+    case 'list_voices': {
+      const provider = args.provider === 'grok' ? 'grok' : 'openai';
+      const voices = provider === 'grok' ? GROK_VOICES : OPENAI_VOICES;
+      const current = provider === 'grok' ? 'Ara' : 'verse';
+      return JSON.stringify({ provider, voices, current });
+    }
+    case 'change_voice': {
+      const provider = args.provider === 'grok' ? 'grok' : 'openai';
+      const voices = provider === 'grok' ? GROK_VOICES : OPENAI_VOICES;
+      const requested = args.voice?.trim();
+      if (!requested) return 'Error: voice is required';
+      if (!voices.includes(requested)) {
+        return `Error: Invalid voice "${requested}". Available: ${voices.join(', ')}`;
+      }
+      return `Voice changed to ${requested}. The new voice will apply to your next response.`;
     }
     default:
       return `Unknown tool: ${toolName}`;
@@ -93,8 +120,9 @@ export async function POST(req: Request) {
   }
 
   const vaultRoot =
+    process.env.TRACES_VAULT_DIR ||
     process.env.VAULT_PATH ||
-    path.join(process.env.HOME || '', 'Desktop', 'Traces Notes');
+    path.join(process.env.HOME || process.env.USERPROFILE || '', 'Desktop', 'Traces Notes');
 
   try {
     const result = await executeTool(toolName, args || {}, vaultRoot);

@@ -41,12 +41,10 @@ export interface CloseTabOptions {
   discard?: boolean;
 }
 
+import { BUILTIN_CATEGORY_COLORS, getCategoryColor, getCategoryForPath } from '../../shared/vault-categories';
+
 export type NodeCategory = 'journal' | 'personal' | 'business' | 'workspace' | 'archive';
 
-export const CATEGORY_COLORS: Record<NodeCategory, string> = {
-  journal: '#4a90f7',   // vivid blue
-  personal: '#a855f7',  // vivid purple
-  business: '#f97316',  // vivid orange
-  workspace: '#22c55e', // vivid green
-  archive: '#94a3b8',   // slate gray
-};
+export const CATEGORY_COLORS: Record<NodeCategory, string> = BUILTIN_CATEGORY_COLORS;
+
+export { getCategoryColor, getCategoryForPath };

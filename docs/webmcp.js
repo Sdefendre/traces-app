@@ -20,6 +20,7 @@
   if (!modelContext || typeof modelContext.registerTool !== 'function') return;
 
   const GITHUB_URL = 'https://github.com/Sdefendre/traces-app';
+  const RELEASES_URL = 'https://github.com/Sdefendre/traces-app/releases';
   const SITE_URL = 'https://sdefendre.github.io/traces-app/';
 
   // Public facts only. No user data, no vault, no secrets.
@@ -27,17 +28,18 @@
     name: 'Traces',
     summary:
       'Local-first desktop knowledge workspace: markdown notes, a 3D wiki-link graph, and TracesAI.',
-    kind: 'Electron + Next.js desktop app prototype',
+    kind: 'Open-source Electron + Next.js desktop app',
     publisher: 'Defendre Solutions',
     license: 'MIT',
     hostedSaaS: false,
     notesStayOnDisk: true,
     marketingSite: SITE_URL,
     github: GITHUB_URL,
+    releases: RELEASES_URL,
   };
 
   const INSTALL = {
-    how: 'Clone the GitHub repo and run it on your machine. There is no App Store build and no hosted SaaS.',
+    how: 'Download a release from GitHub Releases, or clone the repo and build locally. No hosted SaaS.',
     requirements: ['Node 22', 'pnpm 10', 'optionally Ollama for local models'],
     commands: [
       'git clone https://github.com/Sdefendre/traces-app.git',
@@ -46,6 +48,7 @@
       'pnpm dev',
     ],
     github: GITHUB_URL,
+    releases: RELEASES_URL,
   };
 
   // Same public email already shown in the page footer. This tool never sends mail.
@@ -184,7 +187,13 @@
 
           throwIfAborted(signal);
           if (typeof element.scrollIntoView === 'function') {
-            element.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            const prefersReducedMotion =
+              typeof global.matchMedia === 'function' &&
+              global.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            element.scrollIntoView({
+              behavior: prefersReducedMotion ? 'auto' : 'smooth',
+              block: 'start',
+            });
           }
           return { scrolled: true, section: key, label: target.label };
         },

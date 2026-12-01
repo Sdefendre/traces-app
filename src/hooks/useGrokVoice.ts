@@ -18,6 +18,7 @@ interface UseGrokVoiceOptions {
   apiKey: string;
   voice?: string;
   instructions?: string;
+  autoPlayResponses?: boolean;
   onTranscript: (event: TranscriptEvent) => void;
   onToolCall?: (event: VoiceToolCallEvent) => void;
   onError?: (error: string) => void;
@@ -120,6 +121,7 @@ export function useGrokVoice({
   apiKey,
   voice,
   instructions,
+  autoPlayResponses = true,
   onTranscript,
   onToolCall,
   onError,
@@ -139,6 +141,10 @@ export function useGrokVoice({
   const toolBatchRef = useRef(createVoiceToolBatch());
   const playbackTimeRef = useRef(0);
   const activeSourcesRef = useRef<AudioBufferSourceNode[]>([]);
+  const connectAttemptRef = useRef(0);
+  const autoPlayRef = useRef(autoPlayResponses);
+  const lastSentVoiceRef = useRef<string | undefined>(undefined);
+  const lastSentInstructionsRef = useRef<string | undefined>(undefined);
 
   const setState = useCallback((s: VoiceState) => {
     stateRef.current = s;
@@ -162,7 +168,15 @@ export function useGrokVoice({
     playbackTimeRef.current = 0;
   }, []);
 
+  useEffect(() => {
+    autoPlayRef.current = autoPlayResponses;
+    if (!autoPlayResponses) {
+      stopPlayback();
+    }
+  }, [autoPlayResponses, stopPlayback]);
+
   const cleanup = useCallback(() => {
+    connectAttemptRef.current += 1;
     stopPlayback();
 
     if (timeoutRef.current) {
@@ -170,6 +184,8 @@ export function useGrokVoice({
       timeoutRef.current = null;
     }
     toolBatchRef.current = createVoiceToolBatch();
+    lastSentVoiceRef.current = undefined;
+    lastSentInstructionsRef.current = undefined;
 
     cancelAnimationFrame(rafRef.current);
 
@@ -179,6 +195,7 @@ export function useGrokVoice({
     }
 
     if (wsRef.current) {
+      wsRef.current.onopen = null;
       wsRef.current.onclose = null;
       wsRef.current.onerror = null;
       wsRef.current.onmessage = null;
@@ -211,45 +228,42 @@ export function useGrokVoice({
   const connect = useCallback(async () => {
     if (stateRef.current === 'connecting' || stateRef.current === 'connected') return;
 
+    const attempt = ++connectAttemptRef.current;
+    const isAborted = () => connectAttemptRef.current !== attempt;
     setState('connecting');
 
     try {
       // 1. Get ephemeral token
       const session = await electronAPI.createGrokSession({ apiKey });
+      if (isAborted()) return;
 
-      // 2. Connect WebSocket with subprotocol auth
-      const ws = new WebSocket(
-        'wss://api.x.ai/v1/realtime',
-        ['realtime', `xai-client-secret.${session.clientSecret}`]
-      );
-      wsRef.current = ws;
-
-      // Connection timeout
-      timeoutRef.current = setTimeout(() => {
-        if (stateRef.current === 'connecting') {
-          onErrorRef.current?.('Grok voice connection timed out. Please try again.');
-          disconnect();
-        }
-      }, 15000);
-
-      // 3. Get mic stream
+      // 2. Acquire mic BEFORE opening the WebSocket so onopen can never fire before handlers are attached
       let stream: MediaStream;
       try {
         stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       } catch {
+        if (isAborted()) return;
         setState('error');
         onErrorRef.current?.('Microphone access denied. Please allow mic permissions and try again.');
         cleanup();
         return;
       }
+      if (isAborted()) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       streamRef.current = stream;
 
-      // 4. Audio contexts
+      // 3. Audio contexts
       const audioCtx = new AudioContext({ sampleRate: 24000 });
       audioCtxRef.current = audioCtx;
 
       if (audioCtx.state === 'suspended') {
         await audioCtx.resume();
+        if (isAborted()) {
+          cleanup();
+          return;
+        }
       }
 
       const playbackCtx = new AudioContext({ sampleRate: 24000 });
@@ -257,9 +271,13 @@ export function useGrokVoice({
 
       if (playbackCtx.state === 'suspended') {
         await playbackCtx.resume();
+        if (isAborted()) {
+          cleanup();
+          return;
+        }
       }
 
-      // 5. Audio level metering
+      // 4. Audio level metering
       const source = audioCtx.createMediaStreamSource(stream);
       const analyser = audioCtx.createAnalyser();
       analyser.fftSize = 256;
@@ -276,8 +294,7 @@ export function useGrokVoice({
       };
       rafRef.current = requestAnimationFrame(meterLoop);
 
-      // 6. Mic capture → PCM16 → base64 → WebSocket
-      // Use ScriptProcessorNode for broad compatibility
+      // 5. Mic capture → PCM16 → base64 → WebSocket
       const processor = audioCtx.createScriptProcessor(4096, 1, 1);
       processorRef.current = processor;
       source.connect(processor);
@@ -307,20 +324,39 @@ export function useGrokVoice({
         }));
       };
 
-      // 7. WebSocket event handlers
-      ws.onopen = () => {
+      // 6. Connect WebSocket with subprotocol auth and attach handlers immediately
+      const ws = new WebSocket(
+        'wss://api.x.ai/v1/realtime',
+        ['realtime', `xai-client-secret.${session.clientSecret}`]
+      );
+      wsRef.current = ws;
+
+      timeoutRef.current = setTimeout(() => {
+        if (stateRef.current === 'connecting' && !isAborted()) {
+          onErrorRef.current?.('Grok voice connection timed out. Please try again.');
+          disconnect();
+        }
+      }, 15000);
+
+      const handleOpen = () => {
+        if (isAborted()) return;
         if (timeoutRef.current) {
           clearTimeout(timeoutRef.current);
           timeoutRef.current = null;
         }
         setState('connected');
 
+        const initialVoice = voice || 'Ara';
+        const initialInstructions = instructions || '';
+        lastSentVoiceRef.current = initialVoice;
+        lastSentInstructionsRef.current = initialInstructions;
+
         // Send session.update with voice, instructions, tools
         ws.send(JSON.stringify({
           type: 'session.update',
           session: {
-            voice: voice || 'Ara',
-            instructions: instructions || '',
+            voice: initialVoice,
+            instructions: initialInstructions,
             turn_detection: { type: 'server_vad' },
             input_audio_transcription: { model: 'grok-2-latest' },
             tools: REALTIME_TOOLS,
@@ -328,7 +364,10 @@ export function useGrokVoice({
         }));
       };
 
+      ws.onopen = handleOpen;
+
       ws.onclose = () => {
+        if (isAborted()) return;
         if (stateRef.current === 'connected') {
           onErrorRef.current?.('Grok voice connection closed.');
           disconnect();
@@ -336,6 +375,7 @@ export function useGrokVoice({
       };
 
       ws.onerror = () => {
+        if (isAborted()) return;
         onErrorRef.current?.('Grok voice connection error.');
         disconnect();
       };
@@ -385,9 +425,10 @@ export function useGrokVoice({
                 });
                 break;
 
-              // Audio playback
+              // Audio playback (respects Settings > Voice > Auto-play audio responses)
               case 'response.audio.delta':
               case 'response.output_audio.delta': {
+                if (!autoPlayRef.current) break;
                 const audioData = event.delta;
                 if (!audioData || !playbackCtxRef.current) break;
 
@@ -479,7 +520,12 @@ export function useGrokVoice({
           }
         })();
       };
+
+      if (ws.readyState === WebSocket.OPEN) {
+        handleOpen();
+      }
     } catch (err) {
+      if (isAborted()) return;
       const msg = toErrorMessage(err);
       setState('error');
       onErrorRef.current?.(msg);
@@ -487,12 +533,18 @@ export function useGrokVoice({
     }
   }, [apiKey, voice, instructions, cleanup, disconnect, setState, stopPlayback]);
 
-  // Update session instructions and voice when they change mid-session (e.g. vault switch, voice change)
+  // Update session instructions and voice only when they actually change mid-session
   useEffect(() => {
     if (stateRef.current === 'connected' && wsRef.current?.readyState === WebSocket.OPEN) {
       const payload: { instructions?: string; voice?: string } = {};
-      if (instructions) payload.instructions = instructions;
-      if (voice) payload.voice = voice;
+      if (instructions && instructions !== lastSentInstructionsRef.current) {
+        payload.instructions = instructions;
+        lastSentInstructionsRef.current = instructions;
+      }
+      if (voice && voice !== lastSentVoiceRef.current) {
+        payload.voice = voice;
+        lastSentVoiceRef.current = voice;
+      }
       if (Object.keys(payload).length > 0) {
         wsRef.current.send(JSON.stringify({
           type: 'session.update',

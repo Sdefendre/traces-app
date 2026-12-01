@@ -307,12 +307,19 @@ async function executeTool(
       return `File deleted: ${args.path}`;
     }
     case 'search_files': {
+      const query = typeof args.query === 'string' ? args.query.trim() : '';
+      if (!query) return 'Error: query is required';
+      const needle = query.toLowerCase();
       const files = await listFiles();
       const results: string[] = [];
       for (const file of files) {
-        const content = await readFile(file);
-        if (content.toLowerCase().includes(args.query.toLowerCase())) {
-          results.push(file);
+        try {
+          const content = await readFile(file);
+          if (content.toLowerCase().includes(needle)) {
+            results.push(file);
+          }
+        } catch {
+          // Skip unreadable or vanished files during search
         }
       }
       return JSON.stringify(results);
@@ -338,7 +345,7 @@ async function handleAnthropic(
 
   for (const msg of messages) {
     if (msg.role === 'system') {
-      systemPrompt = msg.content + '\n\n' + SYSTEM_PROMPT;
+      systemPrompt = msg.content + '\n\n' + systemPrompt;
     } else {
       anthropicMessages.push({ role: msg.role, content: msg.content });
     }
@@ -395,9 +402,14 @@ async function handleAnthropic(
       continue;
     }
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const textBlock = data.content?.find((b: any) => b.type === 'text');
-    return { message: textBlock?.text ?? 'No response from Claude', toolCalls };
+    const blocks: Array<{ type?: string; text?: unknown }> = Array.isArray(data.content)
+      ? data.content
+      : [];
+    const text = blocks
+      .filter((b): b is { type: string; text: string } => b.type === 'text' && typeof b.text === 'string')
+      .map((b) => b.text)
+      .join('');
+    return { message: text || 'No response from Claude', toolCalls };
   }
 
   return { message: 'Reached maximum tool call iterations.', toolCalls };
@@ -632,10 +644,14 @@ async function handleGoogle(
   const toolCalls: ToolCallRecord[] = [];
   const MAX_ITERATIONS = 10;
 
+  let effectiveSystem = sysPrompt;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const contents: any[] = [];
   for (const msg of messages) {
-    if (msg.role === 'system') continue;
+    if (msg.role === 'system') {
+      effectiveSystem = msg.content + '\n\n' + effectiveSystem;
+      continue;
+    }
     contents.push({
       role: msg.role === 'assistant' ? 'model' : 'user',
       parts: [{ text: msg.content }],
@@ -652,7 +668,7 @@ async function handleGoogle(
           'x-goog-api-key': apiKey,
         },
         body: JSON.stringify({
-          systemInstruction: { parts: [{ text: sysPrompt }] },
+          systemInstruction: { parts: [{ text: effectiveSystem }] },
           contents,
           tools,
         }),
@@ -695,9 +711,14 @@ async function handleGoogle(
       continue;
     }
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const textPart = parts.find((p: any) => p.text);
-    return { message: textPart?.text ?? 'No response from Gemini', toolCalls };
+    const typedParts: Array<{ thought?: boolean; text?: unknown }> = Array.isArray(parts)
+      ? parts
+      : [];
+    const text = typedParts
+      .filter((p): p is { thought?: boolean; text: string } => !p.thought && typeof p.text === 'string')
+      .map((p) => p.text)
+      .join('');
+    return { message: text || 'No response from Gemini', toolCalls };
   }
 
   return { message: 'Reached maximum tool call iterations.', toolCalls };

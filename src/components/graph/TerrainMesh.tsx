@@ -1,11 +1,15 @@
 // @ts-nocheck — R3F JSX intrinsics not typed with React 19
 'use client';
 
-import { useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { getElevation, TerrainConfig } from './useTerrainLayout';
 import { useGraphStore } from '@/stores/graph-store';
+
+const TERRAIN_MAGENTA = new THREE.Color('#d946ef');
+const TERRAIN_PURPLE = new THREE.Color('#a855f7');
+const TERRAIN_CYAN = new THREE.Color('#06b6d4');
 
 interface TerrainMeshProps {
   config: TerrainConfig;
@@ -37,7 +41,7 @@ export function TerrainMesh({ config }: TerrainMeshProps) {
       // Determine height from our layout function
       const vy = getElevation(vx, vz, config);
       posArr.setY(i, vy);
-      
+
       originalPositions[i * 3] = vx;
       originalPositions[i * 3 + 1] = vy;
       originalPositions[i * 3 + 2] = vz;
@@ -49,11 +53,9 @@ export function TerrainMesh({ config }: TerrainMeshProps) {
       // Holographic synthwave gradient:
       // Base: Magenta (#d946ef) -> Mid: Purple (#a855f7) -> Peak: Cyan (#06b6d4)
       if (heightPercent < 0.5) {
-        // lower half
-        tmpColor.set('#d946ef').lerp(new THREE.Color('#a855f7'), heightPercent * 2);
+        tmpColor.copy(TERRAIN_MAGENTA).lerp(TERRAIN_PURPLE, heightPercent * 2);
       } else {
-        // upper half
-        tmpColor.set('#a855f7').lerp(new THREE.Color('#06b6d4'), (heightPercent - 0.5) * 2);
+        tmpColor.copy(TERRAIN_PURPLE).lerp(TERRAIN_CYAN, (heightPercent - 0.5) * 2);
       }
 
       colorAttr[i * 3] = tmpColor.r;
@@ -66,6 +68,12 @@ export function TerrainMesh({ config }: TerrainMeshProps) {
 
     return { geometry: geo, originalPositions, currentY };
   }, [config, lowPowerMode]);
+
+  useEffect(() => {
+    return () => {
+      geometry.dispose();
+    };
+  }, [geometry]);
 
   // Liquid hover physics + scanning wireframe effect (simplified in low power mode)
   useFrame(({ clock }) => {

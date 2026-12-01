@@ -11,6 +11,59 @@ import { resolveWikiLink } from '@/lib/wiki-links';
 
 const WIKI_LINK_RE = /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g;
 
+function matchFenceOpen(line: string): { char: '`' | '~'; length: number } | null {
+  const m = /^[ ]{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+  if (!m) return null;
+  const char = m[1][0] as '`' | '~';
+  // CommonMark: backtick fence info strings cannot contain backticks (keeps ```code``` inline).
+  if (char === '`' && m[2].includes('`')) return null;
+  return { char, length: m[1].length };
+}
+
+function isFenceClose(line: string, fence: { char: '`' | '~'; length: number }): boolean {
+  const m = /^[ ]{0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
+  return Boolean(m && m[1][0] === fence.char && m[1].length >= fence.length);
+}
+
+/** Return [start, end) character offsets of CommonMark inline backtick code spans on a line. */
+function getInlineCodeRanges(text: string): Array<[number, number]> {
+  const ranges: Array<[number, number]> = [];
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] !== '`') {
+      i++;
+      continue;
+    }
+    let ticks = 0;
+    while (i + ticks < text.length && text[i + ticks] === '`') ticks++;
+
+    // Scan forward for a matching run of the exact same length.
+    let j = i + ticks;
+    let closedAt = -1;
+    while (j < text.length) {
+      if (text[j] !== '`') {
+        j++;
+        continue;
+      }
+      let run = 0;
+      while (j + run < text.length && text[j + run] === '`') run++;
+      if (run === ticks) {
+        closedAt = j + run;
+        break;
+      }
+      j += run;
+    }
+
+    if (closedAt !== -1) {
+      ranges.push([i, closedAt]);
+      i = closedAt;
+    } else {
+      i += ticks;
+    }
+  }
+  return ranges;
+}
+
 class WikiLinkWidget extends WidgetType {
   constructor(
     readonly target: string,
@@ -52,16 +105,38 @@ function buildDecorations(view: EditorView): DecorationSet {
   const builder = new RangeSetBuilder<Decoration>();
   const doc = view.state.doc;
   const files = useVaultStore.getState().files;
+  let activeFence: { char: '`' | '~'; length: number } | null = null;
 
   for (let i = 1; i <= doc.lines; i++) {
     const line = doc.line(i);
     const text = line.text;
+
+    if (activeFence) {
+      if (isFenceClose(text, activeFence)) {
+        activeFence = null;
+      }
+      continue;
+    }
+
+    const opened = matchFenceOpen(text);
+    if (opened) {
+      activeFence = opened;
+      continue;
+    }
+
+    const codeRanges = text.includes('`') ? getInlineCodeRanges(text) : [];
     let match: RegExpExecArray | null;
     const regex = new RegExp(WIKI_LINK_RE.source, WIKI_LINK_RE.flags);
 
     while ((match = regex.exec(text)) !== null) {
-      const from = line.from + match.index;
-      const to = from + match[0].length;
+      const matchStart = match.index;
+      const matchEnd = matchStart + match[0].length;
+      if (codeRanges.some(([start, end]) => start < matchEnd && matchStart < end)) {
+        continue;
+      }
+
+      const from = line.from + matchStart;
+      const to = line.from + matchEnd;
       const target = match[1].trim();
       const display = match[2]?.trim() || target;
 
@@ -86,14 +161,16 @@ export const wikiLinkPlugin = ViewPlugin.fromClass(
   class {
     decorations: DecorationSet;
     private unsubscribe: () => void;
+    private destroyed = false;
 
     constructor(view: EditorView) {
       this.decorations = buildDecorations(view);
       // Re-evaluate resolved/unresolved when notes are created or deleted.
       this.unsubscribe = useVaultStore.subscribe((state, prev) => {
-        if (state.files === prev.files) return;
+        if (state.files === prev.files || this.destroyed) return;
         // Defer so we never dispatch from inside another CodeMirror update.
         queueMicrotask(() => {
+          if (this.destroyed) return;
           this.decorations = buildDecorations(view);
           view.dispatch({});
         });
@@ -107,6 +184,7 @@ export const wikiLinkPlugin = ViewPlugin.fromClass(
     }
 
     destroy() {
+      this.destroyed = true;
       this.unsubscribe();
     }
   },

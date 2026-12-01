@@ -8,7 +8,15 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { watch } from 'chokidar';
-import { isIgnoredVaultPath } from '../main/ipc/vault-watcher';
+import { setVaultRoot } from '../main/ipc/file-system';
+import type { GraphData } from '../main/ipc/vault-parser';
+import {
+  isIgnoredVaultPath,
+  mergePendingEvent,
+  resetVaultFileCache,
+  startVaultWatcher,
+  stopVaultWatcher,
+} from '../main/ipc/vault-watcher';
 
 async function main() {
   const dotParentVault = '/tmp/.hidden-parent/vault';
@@ -61,6 +69,79 @@ async function main() {
   } finally {
     await watcher.close();
     await fs.rm(base, { recursive: true, force: true });
+  }
+
+  // Pending event coalescing: add followed by change within the debounce window
+  // must preserve 'add' so the new note is registered in knownFiles.
+  assert.equal(mergePendingEvent('add', 'change'), 'add', 'add + change stays add');
+  assert.equal(mergePendingEvent('add', 'unlink'), 'unlink', 'add + unlink becomes unlink');
+  assert.equal(mergePendingEvent('unlink', 'add'), 'add', 'unlink + add becomes add');
+  assert.equal(mergePendingEvent(undefined, 'change'), 'change', 'first change stays change');
+
+  // End-to-end watcher regression: create a new note and immediately edit it
+  // within the 400ms debounce window; graphUpdate must include the note and its link.
+  const rapidBase = await fs.mkdtemp(path.join(os.tmpdir(), 'traces-watcher-rapid-'));
+  try {
+    await fs.writeFile(path.join(rapidBase, 'Target.md'), '# Target\n', 'utf8');
+    setVaultRoot(rapidBase);
+    resetVaultFileCache();
+
+    let latestGraph: GraphData | null = null;
+    const fakeWin = {
+      isDestroyed: () => false,
+      webContents: {
+        send: (channel: string, payload: unknown) => {
+          if (channel === 'vault:graphUpdate') {
+            latestGraph = payload as GraphData;
+          }
+        },
+      },
+    } as unknown as import('electron').BrowserWindow;
+
+    await startVaultWatcher(rapidBase, () => fakeWin);
+    // Give chokidar a moment to finish initial watch setup on macOS/Linux.
+    await new Promise((resolve) => setTimeout(resolve, 250));
+
+    const newNotePath = path.join(rapidBase, 'Rapid.md');
+    await fs.writeFile(newNotePath, '# Rapid\n', 'utf8');
+    // Immediately edit within the 400ms debounce window.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await fs.writeFile(newNotePath, '# Rapid\nLinks to [[Target]].\n', 'utf8');
+
+    const deadline = Date.now() + 6000;
+    while (Date.now() < deadline) {
+      const graph = latestGraph as GraphData | null;
+      const hasRapidNode = graph?.nodes.some((n) => n.id === 'Rapid.md') ?? false;
+      const hasWikiLink =
+        graph?.edges.some(
+          (e) =>
+            e.type === 'wiki-link' &&
+            ((e.source === 'Rapid.md' && e.target === 'Target.md') ||
+              (e.source === 'Target.md' && e.target === 'Rapid.md'))
+        ) ?? false;
+      if (hasRapidNode && hasWikiLink) break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+
+    const finalGraph = latestGraph as GraphData | null;
+    assert.ok(finalGraph, 'expected a graphUpdate payload');
+    assert.ok(
+      finalGraph.nodes.some((n) => n.id === 'Rapid.md'),
+      'newly created note edited within 400ms must appear in graph nodes',
+    );
+    assert.ok(
+      finalGraph.edges.some(
+        (e) =>
+          e.type === 'wiki-link' &&
+          ((e.source === 'Rapid.md' && e.target === 'Target.md') ||
+            (e.source === 'Target.md' && e.target === 'Rapid.md'))
+      ),
+      'updated wiki-link from rapid edit must appear in graph edges',
+    );
+  } finally {
+    await stopVaultWatcher();
+    resetVaultFileCache();
+    await fs.rm(rapidBase, { recursive: true, force: true });
   }
 
   console.log('vault-watcher verification passed');

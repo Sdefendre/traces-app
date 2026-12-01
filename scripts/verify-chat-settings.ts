@@ -11,8 +11,14 @@ import path from 'node:path';
 import {
   DEFAULT_SETTINGS,
   BYO_DEFAULT_MODEL,
+  VALID_PROVIDERS,
+  isValidProvider,
+  getEnabledModelsFor,
   resolveDefaultModelForProvider,
 } from '../src/stores/settings-store';
+import { isChatGptUsageLimitMessage } from '../shared/chatgpt-auth';
+import { createChatStore } from '../src/stores/chat-store';
+import { createUIStore } from '../src/stores/create-ui-store';
 import { DEFAULT_OLLAMA_ENDPOINT, normalizeOllamaEndpoint } from '../shared/ollama';
 import { handleChat } from '../main/ipc/chat-handler';
 
@@ -59,6 +65,52 @@ async function main() {
     ),
     '',
     'provider with no enabled models falls back to empty string',
+  );
+  assert.equal(DEFAULT_SETTINGS.chatgptPlanConfirmed, false, 'chatgptPlanConfirmed defaults to false');
+  assert.ok(VALID_PROVIDERS.includes('chatgpt'), 'VALID_PROVIDERS includes chatgpt');
+  assert.equal(isValidProvider('chatgpt'), true, 'isValidProvider accepts chatgpt');
+  assert.equal(isValidProvider('unknown-provider'), false, 'isValidProvider rejects unknown provider');
+  assert.equal(
+    getEnabledModelsFor(DEFAULT_SETTINGS, 'chatgpt'),
+    null,
+    'chatgpt models are dynamic and not gated by static enabledModels',
+  );
+  assert.equal(
+    resolveDefaultModelForProvider(DEFAULT_SETTINGS, 'chatgpt'),
+    '',
+    'switching to chatgpt without fetched models falls back to empty string',
+  );
+  assert.equal(
+    resolveDefaultModelForProvider(DEFAULT_SETTINGS, 'chatgpt', [
+      { slug: 'gpt-5.2' },
+      { slug: 'gpt-5.1' },
+    ]),
+    'gpt-5.2',
+    'switching to chatgpt with fetched models selects the first slug',
+  );
+  assert.equal(
+    resolveDefaultModelForProvider(
+      { ...DEFAULT_SETTINGS, defaultProvider: 'chatgpt', defaultModel: 'gpt-5.1' },
+      'chatgpt',
+      [{ slug: 'gpt-5.2' }, { slug: 'gpt-5.1' }],
+    ),
+    'gpt-5.1',
+    'keeping chatgpt preserves an already-valid ChatGPT model slug',
+  );
+  assert.equal(
+    isChatGptUsageLimitMessage('subscription_sharing_usage_limit_exceeded'),
+    true,
+    'detects ChatGPT subscription usage limit error codes',
+  );
+  assert.equal(
+    isChatGptUsageLimitMessage('ChatGPT plan usage limit reached'),
+    true,
+    'detects human-readable ChatGPT usage limit errors',
+  );
+  assert.equal(
+    isChatGptUsageLimitMessage('Network timeout'),
+    false,
+    'ignores non-limit errors',
   );
 
   // 2. normalizeOllamaEndpoint
@@ -110,7 +162,7 @@ async function main() {
   const chatSource = readFileSync(chatPanelPath, 'utf8');
   const submitStart = chatSource.indexOf('const handleSubmit = async () => {');
   assert.ok(submitStart !== -1, 'handleSubmit exists in ChatPanel.tsx');
-  const submitSlice = chatSource.slice(submitStart, submitStart + 500);
+  const submitSlice = chatSource.slice(submitStart, submitStart + 600);
   const keyGuardIdx = submitSlice.indexOf("Add an API key for this provider");
   const lockSetIdx = submitSlice.indexOf('sendingRef.current = true;');
   assert.ok(keyGuardIdx !== -1 && lockSetIdx !== -1, 'missing key guard and sendingRef lock present');
@@ -118,6 +170,37 @@ async function main() {
     keyGuardIdx < lockSetIdx,
     'ChatPanel must check for missing API key before setting sendingRef.current = true',
   );
+  assert.ok(
+    submitSlice.includes("provider !== 'chatgpt'"),
+    'ChatPanel exempts ChatGPT from the API key requirement',
+  );
+
+  // 5. chat-store preserves history across chat panel close unless clearChatOnClose is enabled
+  let clearChatOnClose = false;
+  const chatStore = createChatStore();
+  const uiStore = createUIStore(undefined, () => {
+    if (clearChatOnClose) chatStore.getState().clearChat();
+  });
+
+  uiStore.getState().setChatOpen(true);
+  chatStore.getState().setMessages([
+    { id: 'u1', role: 'user', content: 'Hello' },
+    { id: 'a1', role: 'assistant', content: 'Hi there' },
+  ]);
+  chatStore.getState().setError('Transient error');
+
+  // Closing with clearChatOnClose = false preserves history & error
+  uiStore.getState().toggleChat();
+  assert.equal(uiStore.getState().chatOpen, false);
+  assert.equal(chatStore.getState().messages.length, 2, 'chat history survives close when clearChatOnClose is false');
+  assert.equal(chatStore.getState().error, 'Transient error');
+
+  // Reopen, enable clearChatOnClose, and close via setChatOpen(false)
+  uiStore.getState().setChatOpen(true);
+  clearChatOnClose = true;
+  uiStore.getState().setChatOpen(false);
+  assert.equal(chatStore.getState().messages.length, 0, 'chat history clears on close when clearChatOnClose is true');
+  assert.equal(chatStore.getState().error, null, 'chat error clears on close when clearChatOnClose is true');
 
   console.log('chat-settings verification passed');
 }

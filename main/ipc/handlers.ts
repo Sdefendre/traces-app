@@ -1,4 +1,4 @@
-import { ipcMain, app } from 'electron';
+import { ipcMain, app, safeStorage, shell } from 'electron';
 import fs from 'fs';
 import path from 'path';
 import {
@@ -8,31 +8,122 @@ import {
   readFile,
   writeFile,
   createFile,
+  createFolder,
   renameFile,
   deleteFile,
 } from './file-system';
 import { parseVault } from './vault-parser';
 import { REALTIME_TOOLS } from './realtime-tools';
 import { handleChat } from './chat-handler';
+import { handleChatGptChat } from './chatgpt-chat';
+import {
+  getChatGptAuthStatus,
+  signInWithChatGpt,
+  signOutChatGpt,
+  switchChatGptAccount,
+  listChatGptModels,
+} from './chatgpt-auth';
 import { getByoAgentStatuses, startByoAgentLogin } from './byo-agents';
 import type { ByoAgentId } from '../../shared/byo-agents';
+import type { ChatGptSignInOptions } from '../../shared/chatgpt-auth';
 import { formatUpstreamError } from '../../shared/api-errors';
 import { replaceAllLiteral } from '../../shared/replace-text';
 
 const OPENAI_VOICES = ['alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse'];
 const GROK_VOICES = ['Ara', 'Rex', 'Sal', 'Eve', 'Leo'];
+const ENC_PREFIX = 'enc:v1:';
 
 function getSettingsPath(): string {
   return path.join(app.getPath('userData'), 'settings.json');
 }
 
-function loadSettings(): Record<string, unknown> {
+function readRawSettings(): Record<string, unknown> {
   try {
     const data = fs.readFileSync(getSettingsPath(), 'utf-8');
-    return JSON.parse(data);
+    const parsed = JSON.parse(data);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
   } catch {
     return {};
   }
+}
+
+function writeSettingsAtomic(data: Record<string, unknown>): void {
+  const settingsPath = getSettingsPath();
+  fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
+  const tmpPath = `${settingsPath}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), {
+    encoding: 'utf-8',
+    mode: 0o600,
+  });
+  fs.renameSync(tmpPath, settingsPath);
+}
+
+function encryptApiKeys(data: Record<string, unknown>): Record<string, unknown> {
+  const rawKeys = data.apiKeys;
+  if (!rawKeys || typeof rawKeys !== 'object' || Array.isArray(rawKeys)) {
+    return data;
+  }
+  if (!safeStorage.isEncryptionAvailable()) {
+    return data;
+  }
+  const encrypted: Record<string, unknown> = {};
+  for (const [provider, value] of Object.entries(rawKeys as Record<string, unknown>)) {
+    if (typeof value === 'string' && value.length > 0 && !value.startsWith(ENC_PREFIX)) {
+      encrypted[provider] = ENC_PREFIX + safeStorage.encryptString(value).toString('base64');
+    } else {
+      encrypted[provider] = value;
+    }
+  }
+  return { ...data, apiKeys: encrypted };
+}
+
+function decryptApiKeys(data: Record<string, unknown>): Record<string, unknown> {
+  const rawKeys = data.apiKeys;
+  if (!rawKeys || typeof rawKeys !== 'object' || Array.isArray(rawKeys)) {
+    return data;
+  }
+  const canDecrypt = safeStorage.isEncryptionAvailable();
+  const decrypted: Record<string, unknown> = {};
+  for (const [provider, value] of Object.entries(rawKeys as Record<string, unknown>)) {
+    if (typeof value === 'string' && value.startsWith(ENC_PREFIX)) {
+      if (!canDecrypt) {
+        decrypted[provider] = '';
+        continue;
+      }
+      try {
+        const buf = Buffer.from(value.slice(ENC_PREFIX.length), 'base64');
+        decrypted[provider] = safeStorage.decryptString(buf);
+      } catch (err) {
+        console.warn(`Failed to decrypt stored API key for ${provider}:`, err);
+        decrypted[provider] = '';
+      }
+    } else {
+      // Legacy plaintext keys remain readable transparently.
+      decrypted[provider] = value;
+    }
+  }
+  return { ...data, apiKeys: decrypted };
+}
+
+export function loadSettings(): Record<string, unknown> {
+  return decryptApiKeys(readRawSettings());
+}
+
+export function saveSettings(data: Record<string, unknown>): void {
+  const existing = readRawSettings();
+  const merged: Record<string, unknown> = { ...data };
+  // Preserve persisted vaultPath if renderer saves settings without it.
+  if (!('vaultPath' in merged) && typeof existing.vaultPath === 'string') {
+    merged.vaultPath = existing.vaultPath;
+  }
+  writeSettingsAtomic(encryptApiKeys(merged));
+}
+
+export function persistVaultPath(selectedPath: string): void {
+  const existing = readRawSettings();
+  writeSettingsAtomic({ ...existing, vaultPath: selectedPath });
 }
 
 export function registerIpcHandlers(vaultRoot: string) {
@@ -56,6 +147,10 @@ export function registerIpcHandlers(vaultRoot: string) {
     return createFile(filePath, content);
   });
 
+  ipcMain.handle('vault:createFolder', async (_event, folderPath: string) => {
+    return createFolder(folderPath);
+  });
+
   ipcMain.handle('vault:renameFile', async (_event, oldPath: string, newPath: string) => {
     return renameFile(oldPath, newPath);
   });
@@ -71,16 +166,11 @@ export function registerIpcHandlers(vaultRoot: string) {
   });
 
   ipcMain.handle('settings:load', async () => {
-    try {
-      const data = fs.readFileSync(getSettingsPath(), 'utf-8');
-      return JSON.parse(data);
-    } catch {
-      return {};
-    }
+    return loadSettings();
   });
 
   ipcMain.handle('settings:save', async (_event, data: Record<string, unknown>) => {
-    fs.writeFileSync(getSettingsPath(), JSON.stringify(data, null, 2), 'utf-8');
+    saveSettings(data);
   });
 
   ipcMain.handle(
@@ -183,18 +273,25 @@ export function registerIpcHandlers(vaultRoot: string) {
           return `File deleted: ${args.path}`;
         }
         case 'search_files': {
+          const query = typeof args.query === 'string' ? args.query.trim() : '';
+          if (!query) return 'Error: query is required';
+          const needle = query.toLowerCase();
           const files = await listFiles();
           const results: string[] = [];
           for (const file of files) {
-            const content = await readFile(file);
-            if (content.toLowerCase().includes(args.query.toLowerCase())) {
-              results.push(file);
+            try {
+              const content = await readFile(file);
+              if (content.toLowerCase().includes(needle)) {
+                results.push(file);
+              }
+            } catch {
+              // Skip unreadable or vanished files during search
             }
           }
           return JSON.stringify(results);
         }
         case 'list_voices': {
-          const settings = loadSettings();
+          const settings = readRawSettings();
           const voiceSettings = (settings.voice as Record<string, unknown>) ?? {};
           const provider = (voiceSettings.voiceProvider as string) ?? 'openai';
           const voices = provider === 'grok' ? GROK_VOICES : OPENAI_VOICES;
@@ -204,7 +301,7 @@ export function registerIpcHandlers(vaultRoot: string) {
           return JSON.stringify({ provider, voices, current });
         }
         case 'change_voice': {
-          const settings = loadSettings();
+          const settings = readRawSettings();
           const voiceSettings = (settings.voice as Record<string, unknown>) ?? {};
           const provider = (voiceSettings.voiceProvider as string) ?? 'openai';
           const voices = provider === 'grok' ? GROK_VOICES : OPENAI_VOICES;
@@ -220,7 +317,7 @@ export function registerIpcHandlers(vaultRoot: string) {
               ...(provider === 'grok' ? { grokVoice: requested } : { voice: requested }),
             },
           };
-          fs.writeFileSync(getSettingsPath(), JSON.stringify(updated, null, 2), 'utf-8');
+          writeSettingsAtomic(updated);
           return `Voice changed to ${requested}. The new voice will apply to your next response.`;
         }
         default:
@@ -230,6 +327,9 @@ export function registerIpcHandlers(vaultRoot: string) {
   );
 
   ipcMain.handle('chat:send', async (_event, opts) => {
+    if (opts && opts.provider === 'chatgpt') {
+      return handleChatGptChat(opts);
+    }
     return handleChat(opts);
   });
 
@@ -239,5 +339,41 @@ export function registerIpcHandlers(vaultRoot: string) {
 
   ipcMain.handle('agents:login', async (_event, id: ByoAgentId) => {
     return startByoAgentLogin(id);
+  });
+
+  ipcMain.handle('chatgpt:getStatus', async () => {
+    return getChatGptAuthStatus();
+  });
+
+  ipcMain.handle('chatgpt:signIn', async (_event, opts?: ChatGptSignInOptions) => {
+    return signInWithChatGpt(opts);
+  });
+
+  ipcMain.handle('chatgpt:signOut', async (_event, clientId?: string) => {
+    return signOutChatGpt(clientId);
+  });
+
+  ipcMain.handle('chatgpt:switchAccount', async (_event, clientId: string) => {
+    return switchChatGptAccount(clientId);
+  });
+
+  ipcMain.handle('chatgpt:listModels', async () => {
+    return listChatGptModels();
+  });
+
+  ipcMain.handle('app:openExternal', async (_event, url: string) => {
+    if (typeof url !== 'string' || !url.trim()) {
+      throw new Error('A valid HTTPS URL is required.');
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(url.trim());
+    } catch {
+      throw new Error('Invalid URL.');
+    }
+    if (parsed.protocol !== 'https:') {
+      throw new Error('Only https:// URLs can be opened externally.');
+    }
+    await shell.openExternal(parsed.toString());
   });
 }

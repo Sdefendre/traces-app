@@ -15,7 +15,8 @@ export function useClusterLayout(nodes: GraphNode[]) {
   const layout = useMemo(() => {
     const positions = new Map<string, THREE.Vector3>();
     const categoryCenters = new Map<string, THREE.Vector3>();
-    
+    const categoryRadii = new Map<string, number>();
+
     // Group nodes by category
     const categories = new Map<string, GraphNode[]>();
     for (const node of nodes) {
@@ -27,16 +28,21 @@ export function useClusterLayout(nodes: GraphNode[]) {
 
     const categoryKeys = Array.from(categories.keys());
     const numCategories = categoryKeys.length;
-    const ringRadius = 160; // Tighter ring for categories
+    const ringRadius =
+      numCategories <= 1
+        ? 0
+        : Math.min(160, Math.max(85, numCategories * 36));
 
-    // Position categories in a ring
+    // Position categories in a ring (single-category vaults center at origin)
     categoryKeys.forEach((key, i) => {
-      const angle = (i / numCategories) * Math.PI * 2;
+      const angle = numCategories <= 1 ? 0 : (i / numCategories) * Math.PI * 2;
       const x = Math.cos(angle) * ringRadius;
       const z = Math.sin(angle) * ringRadius;
       const center = new THREE.Vector3(x, 0, z);
       categoryCenters.set(key, center);
     });
+
+    let maxSphereRadius = 0;
 
     // Position nodes within their category's sphere
     categories.forEach((catNodes, key) => {
@@ -44,11 +50,18 @@ export function useClusterLayout(nodes: GraphNode[]) {
       const numNodes = catNodes.length;
       // Scale sphere radius based on number of nodes (volume ~ N)
       const baseRadius = 12;
-      const sphereRadius = baseRadius * Math.pow(numNodes, 1/3);
+      const sphereRadius = numNodes <= 1 ? 0 : baseRadius * Math.pow(numNodes, 1 / 3);
+      categoryRadii.set(key, sphereRadius);
+      maxSphereRadius = Math.max(maxSphereRadius, sphereRadius);
 
       catNodes.forEach((node, i) => {
+        if (numNodes === 1) {
+          positions.set(node.id, center.clone());
+          return;
+        }
+
         // Fibonacci sphere distribution for even spacing on surface
-        const phi = Math.acos(1 - 2 * (i + 0.5) / numNodes);
+        const phi = Math.acos(1 - (2 * (i + 0.5)) / numNodes);
         const theta = Math.PI * (1 + Math.sqrt(5)) * i;
 
         // Stable radius from the note id, so a save does not reshuffle the ball.
@@ -67,7 +80,7 @@ export function useClusterLayout(nodes: GraphNode[]) {
       });
     });
 
-    return { positions, categoryCenters };
+    return { positions, categoryCenters, categoryRadii, ringRadius, maxSphereRadius };
   }, [nodes]);
 
   return layout;

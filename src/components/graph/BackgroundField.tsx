@@ -1,10 +1,11 @@
 // @ts-nocheck — R3F JSX intrinsics not typed with React 19
 'use client';
 
-import { useRef, useMemo } from 'react';
+import { useEffect, useRef, useMemo } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useGraphStore } from '@/stores/graph-store';
+import { usePrefersReducedMotion } from './usePrefersReducedMotion';
 
 // --- Layer 1: dense dim starfield ---
 const STAR_COUNT = 8000;
@@ -86,7 +87,15 @@ function spawnShootingStar(): ShootingStar {
 }
 
 /** A single shooting star rendered as a line with fading opacity */
-function ShootingStarTrail({ star, starTexture }: { star: ShootingStar; starTexture: THREE.Texture }) {
+function ShootingStarTrail({
+  star,
+  starTexture,
+  paused,
+}: {
+  star: ShootingStar;
+  starTexture: THREE.Texture;
+  paused: boolean;
+}) {
   const lineRef = useRef<THREE.Line>(null);
   const headRef = useRef<THREE.Points>(null);
   const headPosArr = useMemo(() => new Float32Array(3), []);
@@ -106,7 +115,15 @@ function ShootingStarTrail({ star, starTexture }: { star: ShootingStar; starText
     return g;
   }, [headPosArr]);
 
+  useEffect(() => {
+    return () => {
+      geom.dispose();
+      headGeom.dispose();
+    };
+  }, [geom, headGeom]);
+
   useFrame((_, delta) => {
+    if (paused) return;
     // Countdown delay
     if (star.delay > 0) {
       star.delay -= delta;
@@ -214,12 +231,19 @@ export function BackgroundField() {
   const starsRef = useRef<THREE.Points>(null);
   const brightRef = useRef<THREE.Points>(null);
   const lowPowerMode = useGraphStore((s) => s.settings.lowPowerMode);
+  const prefersReducedMotion = usePrefersReducedMotion();
 
   const starTexture = useMemo(() => createStarTexture(), []);
 
+  useEffect(() => {
+    return () => {
+      starTexture.dispose();
+    };
+  }, [starTexture]);
+
   const starCount = lowPowerMode ? STAR_COUNT_LOW : STAR_COUNT;
   const brightCount = lowPowerMode ? BRIGHT_COUNT_LOW : BRIGHT_COUNT;
-  const shootingCount = lowPowerMode ? 0 : SHOOTING_COUNT;
+  const shootingCount = lowPowerMode || prefersReducedMotion ? 0 : SHOOTING_COUNT;
 
   // Dense starfield
   const { positions: starPositions, sizes: starSizes } = useMemo(() => {
@@ -247,12 +271,13 @@ export function BackgroundField() {
     return { positions: pos, sizes: sz };
   }, [brightCount]);
 
-  // Shooting stars — disabled in low power mode
+  // Shooting stars — disabled in low power mode or reduced motion
   const shootingStars = useMemo(() => {
     return Array.from({ length: shootingCount }, () => spawnShootingStar());
   }, [shootingCount]);
 
   useFrame(() => {
+    if (prefersReducedMotion) return;
     if (starsRef.current) {
       starsRef.current.rotation.y += DRIFT_SPEED;
     }
@@ -266,7 +291,7 @@ export function BackgroundField() {
     <group>
       {/* Layer 1 — many small stars */}
       <points ref={starsRef}>
-        <bufferGeometry>
+        <bufferGeometry key={starCount}>
           <bufferAttribute attach="attributes-position" args={[starPositions, 3]} />
           <bufferAttribute attach="attributes-size" args={[starSizes, 1]} />
         </bufferGeometry>
@@ -284,7 +309,7 @@ export function BackgroundField() {
 
       {/* Layer 2 — fewer bright / larger stars */}
       <points ref={brightRef}>
-        <bufferGeometry>
+        <bufferGeometry key={brightCount}>
           <bufferAttribute attach="attributes-position" args={[brightPositions, 3]} />
           <bufferAttribute attach="attributes-size" args={[brightSizes, 1]} />
         </bufferGeometry>
@@ -302,7 +327,12 @@ export function BackgroundField() {
 
       {/* Layer 3 — shooting stars with trails */}
       {shootingStars.map((star, i) => (
-        <ShootingStarTrail key={i} star={star} starTexture={starTexture} />
+        <ShootingStarTrail
+          key={i}
+          star={star}
+          starTexture={starTexture}
+          paused={prefersReducedMotion}
+        />
       ))}
     </group>
   );

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Traces. Local-first knowledge workspace</title>
-  <meta name="description" content="Traces is a local-first desktop app. Markdown notes, a 3D wiki-link graph, and TracesAI. A Defendre Solutions prototype. Clone it and run it.">
+  <meta name="description" content="Traces is an open-source, local-first desktop workspace. Markdown notes, a 3D wiki-link graph, and TracesAI on your machine.">
   <meta name="theme-color" content="#050510">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <meta property="og:title" content="Traces. Local-first knowledge workspace">
@@ -30,21 +30,23 @@
           <path d="M8 11L16 16L24 12M16 16L11 23" stroke="rgba(255,255,255,0.4)" stroke-width="1"/>
         </svg>
         <span class="wordmark">TRACES</span>
-        <span class="badge">Prototype</span>
+        <span class="badge">Open source</span>
       </div>
       <nav class="nav-links">
         <span>Defendre Solutions</span>
+        <a href="https://github.com/Sdefendre/traces-app/releases">Releases</a>
         <a href="https://github.com/Sdefendre/traces-app">GitHub</a>
       </nav>
     </header>
 
+    <main>
     <section class="hero" id="overview">
       <div class="eyebrow"><span></span> A DESKTOP WORKSPACE, NOT A CLOUD VAULT</div>
       <h1>Traces</h1>
       <p>Local-first knowledge workspace. 3D graph, notes, and AI. On your machine.</p>
       <div class="cta">
-        <a class="btn btn-primary" href="https://github.com/Sdefendre/traces-app">View on GitHub</a>
-        <a class="btn btn-ghost" href="#run">Clone and run</a>
+        <a class="btn btn-primary" href="https://github.com/Sdefendre/traces-app/releases">Download release</a>
+        <a class="btn btn-ghost" href="#run">Build from source</a>
       </div>
     </section>
 
@@ -61,7 +63,7 @@
       </div>
 
       <div class="workspace">
-        <aside class="panel files-panel">
+        <div class="panel files-panel">
           <div class="panel-head">FILES</div>
           <div class="search">Search…</div>
           <div class="tree">
@@ -73,7 +75,7 @@
             <div class="folder">DAILY</div>
             <div class="file"><span class="dot" style="background:#a855f7"></span>2026-08-23.md</div>
           </div>
-        </aside>
+        </div>
 
         <div class="panel graph-panel">
           <div class="panel-head"><span>GRAPH</span><span>Force · Bloom</span></div>
@@ -143,7 +145,7 @@
           </svg>
         </div>
 
-        <section class="panel notes">
+        <div class="panel notes">
           <div class="panel-head"><span>NOTES</span><span>Auto-save</span></div>
           <div class="tabs">
             <div class="tab active">Architecture.md</div>
@@ -164,9 +166,9 @@
             <div class="comment">Saved to disk. No cloud vault.</div>
           </div>
           <div class="status"><span>42 words · 1 min</span><span>CodeMirror 6</span></div>
-        </section>
+        </div>
 
-        <aside class="panel chat-panel chat">
+        <div class="panel chat-panel chat">
           <div class="panel-head"><span>CHAT</span><span>Ollama</span></div>
           <div class="msg user">
             <span class="who">YOU</span>
@@ -177,7 +179,7 @@
             Index links to Architecture and Vault. Architecture points at Graph, Editor, and wiki-links. I can open any of those files or draft a new note.
           </div>
           <div class="compose">Ask TracesAI…</div>
-        </aside>
+        </div>
       </div>
     </section>
 
@@ -200,14 +202,14 @@
       <article class="card">
         <div class="kicker">LOCAL-FIRST</div>
         <h2>Four panels, your disk</h2>
-        <p>Files, Graph, Notes, Chat. Collapse and resize them. Electron desktop app. No App Store build, no hosted SaaS.</p>
+        <p>Files, Graph, Notes, Chat. Collapse and resize them. Electron desktop app. No hosted SaaS.</p>
       </article>
     </section>
 
     <section class="run" id="run">
       <div>
-        <h2>Clone it. Run it.</h2>
-        <p>Working prototype. Electron, Next.js 15, React Three Fiber. MIT license. You need Node 22, pnpm 10, and optionally Ollama for local models.</p>
+        <h2>Download or build it.</h2>
+        <p>Grab a desktop build from <a class="link" href="https://github.com/Sdefendre/traces-app/releases">GitHub Releases</a>, or run from source. Electron, Next.js 15, React Three Fiber. MIT license. Node 22 and pnpm 10 required; Ollama optional.</p>
       </div>
       <div class="term">
         <button class="copy" type="button" data-copy aria-live="polite">Copy</button>
@@ -217,6 +219,7 @@ pnpm install
 pnpm dev</pre>
       </div>
     </section>
+    </main>
 
     <footer class="foot">
       <div>MIT · Defendre Solutions · <a href="mailto:steve@defendresolutions.com">steve@defendresolutions.com</a></div>

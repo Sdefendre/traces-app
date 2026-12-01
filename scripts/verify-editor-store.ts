@@ -34,17 +34,32 @@ async function exerciseAllEditorPaths() {
 
   files['Memory/rename.md'] = 'version one';
   await useEditorStore.getState().openFile('Memory/rename.md');
+  const stableId = useEditorStore.getState().activeTabId;
   useEditorStore.getState().renameTab('Memory/rename.md', 'Memory/renamed.md');
-  const newId = pathToId('Memory/renamed.md');
-  const renamedOk =
-    useEditorStore.getState().tabs.find((t) => t.id === newId)?.path ===
-    'Memory/renamed.md';
+  const idPreservedOnRename =
+    Boolean(stableId) &&
+    useEditorStore.getState().activeTabId === stableId &&
+    useEditorStore.getState().tabs.find((t) => t.id === stableId)?.path === 'Memory/renamed.md';
+
+  // Re-opening by the new path must focus the existing tab rather than creating a duplicate.
+  await useEditorStore.getState().openFile('Memory/renamed.md');
+  const noDuplicateAfterRename =
+    useEditorStore.getState().tabs.length === 1 &&
+    useEditorStore.getState().activeTabId === stableId;
 
   files['Memory/renamed.md'] = 'version two from disk';
   await useEditorStore.getState().reloadTab('Memory/renamed.md');
   const reloadOk =
-    useEditorStore.getState().tabs.find((t) => t.id === newId)?.content ===
+    useEditorStore.getState().tabs.find((t) => t.id === stableId)?.content ===
     'version two from disk';
+
+  // Opening a brand-new file at the old path must get a distinct tab id (no collision).
+  files['Memory/rename.md'] = 'brand new file at old path';
+  await useEditorStore.getState().openFile('Memory/rename.md');
+  const oldPathReopenDistinctId =
+    useEditorStore.getState().tabs.length === 2 &&
+    useEditorStore.getState().activeTabId !== stableId &&
+    useEditorStore.getState().getActiveTab()?.path === 'Memory/rename.md';
 
   const failStore = createEditorStore({
     readFile: async (p) => files[p] ?? '',
@@ -55,9 +70,26 @@ async function exerciseAllEditorPaths() {
 
   files['Memory/fail.md'] = 'initial';
   await failStore.getState().openFile('Memory/fail.md');
-  const failId = pathToId('Memory/fail.md');
+  const failId = failStore.getState().tabs[0]!.id;
   failStore.getState().setTabContent(failId, 'dirty but cannot save');
 
+  // saveTab failure must set saveError on the tab (cleared on subsequent edit).
+  let saveTabRejected = false;
+  try {
+    await failStore.getState().saveTab(failId);
+  } catch {
+    saveTabRejected = true;
+  }
+  const saveTabSetError = Boolean(failStore.getState().tabs[0]?.saveError);
+
+  failStore.getState().setTabContent(failId, 'dirty again');
+  const editClearedSaveError = failStore.getState().tabs[0]?.saveError === null;
+
+  // saveAllDirty failure must return false and record saveError on the tab.
+  const saveAllFailed = (await failStore.getState().saveAllDirty()) === false;
+  const saveAllSetError = Boolean(failStore.getState().tabs[0]?.saveError);
+
+  failStore.getState().setTabContent(failId, 'dirty but cannot save');
   const policyBeforeFail = planTabClose({ isDirty: true, saveError: null });
   const keptOpen = (await failStore.getState().closeTab(failId)) === false;
   const tabKept = failStore.getState().tabs.length === 1;
@@ -78,8 +110,15 @@ async function exerciseAllEditorPaths() {
   console.log('closedOk:', closedOk);
   console.log('writtenOnClose:', writtenOnClose);
   console.log('tabsAfterClose:', tabsAfterClose);
-  console.log('renamedOk:', renamedOk);
+  console.log('idPreservedOnRename:', idPreservedOnRename);
+  console.log('noDuplicateAfterRename:', noDuplicateAfterRename);
   console.log('reloadOk:', reloadOk);
+  console.log('oldPathReopenDistinctId:', oldPathReopenDistinctId);
+  console.log('saveTabRejected:', saveTabRejected);
+  console.log('saveTabSetError:', saveTabSetError);
+  console.log('editClearedSaveError:', editClearedSaveError);
+  console.log('saveAllFailed:', saveAllFailed);
+  console.log('saveAllSetError:', saveAllSetError);
   console.log('policyBeforeFail:', policyBeforeFail);
   console.log('keptOpenOnFail:', keptOpen);
   console.log('tabKept:', tabKept);
@@ -96,8 +135,15 @@ async function exerciseAllEditorPaths() {
     closedOk &&
     writtenOnClose &&
     tabsAfterClose === 0 &&
-    renamedOk &&
+    idPreservedOnRename &&
+    noDuplicateAfterRename &&
     reloadOk &&
+    oldPathReopenDistinctId &&
+    saveTabRejected &&
+    saveTabSetError &&
+    editClearedSaveError &&
+    saveAllFailed &&
+    saveAllSetError &&
     policyBeforeFail === 'save-and-close' &&
     keptOpen &&
     tabKept &&
