@@ -1,8 +1,10 @@
 # Traces
 
-Marketing site: https://sdefendre.github.io/traces-app/
+A local-first knowledge workspace: Markdown notes on disk, a 3D wiki-link graph, and a multi-provider AI assistant that can edit those files. Electron, Next.js 15, React Three Fiber. No hosted vault.
 
-A Defendre Solutions product. Markdown notes on disk, a 3D wiki-link graph, and a multi-provider AI assistant that can edit those files. Electron, Next.js 15, React Three Fiber. No hosted vault.
+**Live (marketing site):** [sdefendre.github.io/traces-app](https://sdefendre.github.io/traces-app/)
+
+A DefendreSolutions product.
 
 ## Notes, graph, chat
 
@@ -92,7 +94,7 @@ Panels use frosted glass on shadcn/ui, with glass and gradient button variants.
 ### Prerequisites
 
 - [Node.js](https://nodejs.org/) `>=22.23.4`
-- [pnpm](https://pnpm.io/) 10
+- [pnpm](https://pnpm.io/) 10+
 - [Ollama](https://ollama.ai/) (optional, for local models)
 - Codex CLI, Grok CLI, or Claude Code (optional, to sign in with your own agent account)
 
@@ -180,7 +182,7 @@ Those keys are only for the Anthropic / OpenAI / Google / xAI API-key providers.
 ## Project structure
 
 ```
-traces-app/
+.
 ├── main/                          # Electron main process
 │   ├── index.ts                   # Window creation, IPC handlers
 │   ├── preload.ts                 # Context bridge API
@@ -190,7 +192,11 @@ traces-app/
 │       ├── vault-parser.ts        # Vault parsing and graph data
 │       ├── vault-watcher.ts       # File watching with chokidar
 │       ├── chat-handler.ts        # Chat IPC
+│       ├── chatgpt-auth.ts        # Sign in with ChatGPT OAuth
+│       ├── chatgpt-chat.ts        # ChatGPT chat transport
 │       ├── byo-agents.ts          # Codex / Grok CLI / Claude sign-in and chat
+│       ├── vault-file-cache.ts    # Cached file reads for the vault
+│       ├── path-utils.ts          # Path containment helpers
 │       └── realtime-tools.ts      # Voice tool calls against the vault
 ├── src/
 │   ├── app/
@@ -229,6 +235,10 @@ Marketing tools: `get-product-info`, `get-install-instructions`, `get-github-url
 
 The desktop renderer does the same for `search-notes` and `open-note`. Those return paths, not note bodies.
 
+## Contributing
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) first. Run `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm build` before opening a pull request, and keep changes scoped to one fix or feature.
+
 ## License
 
-MIT
+[MIT](LICENSE) © Steve Defendre
