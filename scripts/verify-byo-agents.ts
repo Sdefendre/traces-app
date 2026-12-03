@@ -155,13 +155,23 @@ try {
     '@ECHO off\r\n"%_prog%"  "%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js" %*\r\n',
     'utf8',
   );
-  const unwrapped = resolveWindowsCmdShim(npmCmd, '/usr/bin/node');
-  expect(unwrapped !== null, 'unwraps standard npm .cmd shim');
-  expect(unwrapped?.command === '/usr/bin/node', 'invokes node directly without cmd.exe');
+  const unwrappedDefault = resolveWindowsCmdShim(npmCmd);
+  expect(unwrappedDefault !== null, 'unwraps standard npm .cmd shim with default runtime');
   expect(
-    unwrapped?.prefixArgs.length === 1 && unwrapped.prefixArgs[0] === targetJs,
+    unwrappedDefault?.prefixArgs.length === 1 && unwrappedDefault.prefixArgs[0] === targetJs,
     'extracts target JS path from npm .cmd shim',
   );
+  expect(
+    unwrappedDefault?.runAsNode === true || /node\.exe$/i.test(unwrappedDefault?.command ?? ''),
+    'production default either resolves node.exe or sets runAsNode for Electron',
+  );
+
+  // Sibling node.exe beside the .cmd shim is preferred directly without ELECTRON_RUN_AS_NODE
+  const siblingNode = path.join(tmpDir, 'node.exe');
+  fs.writeFileSync(siblingNode, 'stub', { mode: 0o755 });
+  const unwrappedSibling = resolveWindowsCmdShim(npmCmd);
+  expect(unwrappedSibling?.command === siblingNode, 'prefers sibling node.exe when present');
+  expect(unwrappedSibling?.runAsNode === false, 'does not need runAsNode when invoking node.exe');
 
   const unknownCmd = path.join(tmpDir, 'custom.cmd');
   fs.writeFileSync(unknownCmd, '@ECHO off\r\necho custom batch wrapper %*\r\n', 'utf8');

@@ -300,6 +300,38 @@ async function launchLogin(binary: string, args: string[]): Promise<string> {
   return 'Sign-in started. Finish it in the browser or terminal, then click Recheck.';
 }
 
+export interface ResolvedCmdShim {
+  command: string;
+  prefixArgs: string[];
+  /** True when spawning `process.execPath` inside Electron so `ELECTRON_RUN_AS_NODE=1` is set. */
+  runAsNode: boolean;
+}
+
+function resolveNodeRuntime(cmdDir: string): { command: string; runAsNode: boolean } {
+  // Match npm's own .cmd shim: prefer a sibling node.exe, then node.exe on PATH / standard dirs.
+  const siblingNode = path.join(cmdDir, 'node.exe');
+  if (isExecutable(siblingNode)) {
+    return { command: siblingNode, runAsNode: false };
+  }
+
+  if (process.platform === 'win32') {
+    const candidates = [
+      ...extraBinDirs(),
+      path.join(process.env.ProgramFiles || 'C:\\Program Files', 'nodejs'),
+    ];
+    for (const dir of candidates) {
+      const candidate = path.join(dir, 'node.exe');
+      if (isExecutable(candidate)) {
+        return { command: candidate, runAsNode: false };
+      }
+    }
+  }
+
+  // Fallback to current runtime; set ELECTRON_RUN_AS_NODE=1 so Electron executes JS scripts as Node
+  // instead of launching a new Traces GUI process (plain Node ignores this env var).
+  return { command: process.execPath, runAsNode: true };
+}
+
 /**
  * Unwrap Windows npm/pnpm/yarn `.cmd`/`.bat` shims so we can spawn the underlying
  * `node <script.js>` or `.exe` directly with `shell: false`. Passing user prompts
@@ -308,8 +340,8 @@ async function launchLogin(binary: string, args: string[]): Promise<string> {
  */
 export function resolveWindowsCmdShim(
   cmdPath: string,
-  nodeExecPath: string = process.execPath,
-): { command: string; prefixArgs: string[] } | null {
+  nodeExecPath?: string,
+): ResolvedCmdShim | null {
   let content: string;
   try {
     content = fs.readFileSync(cmdPath, 'utf8');
@@ -318,6 +350,9 @@ export function resolveWindowsCmdShim(
   }
 
   const cmdDir = path.dirname(cmdPath);
+  const nodeRuntime = nodeExecPath
+    ? { command: nodeExecPath, runAsNode: false }
+    : resolveNodeRuntime(cmdDir);
   const expandDir = (raw: string) =>
     path.resolve(cmdDir, raw.replace(/%~?dp0%?[\\/]?/gi, '').replace(/\\/g, path.sep));
 
@@ -333,7 +368,11 @@ export function resolveWindowsCmdShim(
       .filter(Boolean);
     const scriptPath = expandDir(nodeShimMatch[2]);
     if (fs.existsSync(scriptPath)) {
-      return { command: nodeExecPath, prefixArgs: [...nodeFlags, scriptPath] };
+      return {
+        command: nodeRuntime.command,
+        prefixArgs: [...nodeFlags, scriptPath],
+        runAsNode: nodeRuntime.runAsNode,
+      };
     }
   }
 
@@ -342,7 +381,11 @@ export function resolveWindowsCmdShim(
   if (jsTargetMatch) {
     const scriptPath = expandDir(jsTargetMatch[1]);
     if (fs.existsSync(scriptPath)) {
-      return { command: nodeExecPath, prefixArgs: [scriptPath] };
+      return {
+        command: nodeRuntime.command,
+        prefixArgs: [scriptPath],
+        runAsNode: nodeRuntime.runAsNode,
+      };
     }
   }
 
@@ -351,7 +394,7 @@ export function resolveWindowsCmdShim(
   if (exeTargetMatch) {
     const exePath = expandDir(exeTargetMatch[1]);
     if (fs.existsSync(exePath)) {
-      return { command: exePath, prefixArgs: [] };
+      return { command: exePath, prefixArgs: [], runAsNode: false };
     }
   }
 
@@ -368,6 +411,7 @@ function runCommand(input: {
   return new Promise((resolve, reject) => {
     let spawnCommand = input.command;
     let spawnArgs = input.args;
+    let spawnEnv = input.env;
 
     if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(input.command)) {
       const unwrapped = resolveWindowsCmdShim(input.command);
@@ -381,11 +425,14 @@ function runCommand(input: {
       }
       spawnCommand = unwrapped.command;
       spawnArgs = [...unwrapped.prefixArgs, ...input.args];
+      if (unwrapped.runAsNode) {
+        spawnEnv = { ...input.env, ELECTRON_RUN_AS_NODE: '1' };
+      }
     }
 
     const child = spawn(spawnCommand, spawnArgs, {
       cwd: input.cwd,
-      env: input.env,
+      env: spawnEnv,
       stdio: ['ignore', 'pipe', 'pipe'],
       shell: false,
     });
