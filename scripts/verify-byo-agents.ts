@@ -2,6 +2,9 @@
  * Pure checks for bring-your-own agent fail-closed helpers.
  * These do not call real CLIs and must not invent credentials.
  */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {
   BYO_AGENTS,
   assertByoReady,
@@ -14,6 +17,7 @@ import {
   redactSecrets,
   type ByoAgentStatus,
 } from '../shared/byo-agents';
+import { resolveWindowsCmdShim } from '../main/ipc/byo-agents';
 
 function expect(condition: boolean, label: string) {
   if (!condition) throw new Error(label);
@@ -136,5 +140,44 @@ expect(extractAssistantText('plain reply') === 'plain reply', 'keeps plain text'
 expect(BYO_AGENTS.codex.loginCommand === 'codex login', 'codex login copy');
 expect(BYO_AGENTS['grok-cli'].loginCommand === 'grok login', 'grok login copy');
 expect(BYO_AGENTS.claude.loginCommand === 'claude auth login', 'claude login copy');
+
+// Verify Windows .cmd shim unwrapping avoids cmd.exe shell execution
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'traces-cmd-shim-'));
+try {
+  const targetDir = path.join(tmpDir, 'node_modules', '@openai', 'codex', 'bin');
+  fs.mkdirSync(targetDir, { recursive: true });
+  const targetJs = path.join(targetDir, 'codex.js');
+  fs.writeFileSync(targetJs, 'console.log("ok");\n', 'utf8');
+
+  const npmCmd = path.join(tmpDir, 'codex.cmd');
+  fs.writeFileSync(
+    npmCmd,
+    '@ECHO off\r\n"%_prog%"  "%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js" %*\r\n',
+    'utf8',
+  );
+  const unwrappedDefault = resolveWindowsCmdShim(npmCmd);
+  expect(unwrappedDefault !== null, 'unwraps standard npm .cmd shim with default runtime');
+  expect(
+    unwrappedDefault?.prefixArgs.length === 1 && unwrappedDefault.prefixArgs[0] === targetJs,
+    'extracts target JS path from npm .cmd shim',
+  );
+  expect(
+    unwrappedDefault?.runAsNode === true || /node\.exe$/i.test(unwrappedDefault?.command ?? ''),
+    'production default either resolves node.exe or sets runAsNode for Electron',
+  );
+
+  // Sibling node.exe beside the .cmd shim is preferred directly without ELECTRON_RUN_AS_NODE
+  const siblingNode = path.join(tmpDir, 'node.exe');
+  fs.writeFileSync(siblingNode, 'stub', { mode: 0o755 });
+  const unwrappedSibling = resolveWindowsCmdShim(npmCmd);
+  expect(unwrappedSibling?.command === siblingNode, 'prefers sibling node.exe when present');
+  expect(unwrappedSibling?.runAsNode === false, 'does not need runAsNode when invoking node.exe');
+
+  const unknownCmd = path.join(tmpDir, 'custom.cmd');
+  fs.writeFileSync(unknownCmd, '@ECHO off\r\necho custom batch wrapper %*\r\n', 'utf8');
+  expect(resolveWindowsCmdShim(unknownCmd) === null, 'unrecognized .cmd fails closed (no shell:true)');
+} finally {
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+}
 
 console.log('verify-byo-agents ok');

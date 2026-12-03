@@ -12,6 +12,7 @@ import {
   setVaultRoot,
   getVaultRoot,
   listFiles,
+  listFolders,
   readFile,
   writeFile,
   createFile,
@@ -119,8 +120,10 @@ export function loadSettings(): Record<string, unknown> {
 export function saveSettings(data: Record<string, unknown>): SaveSettingsResult {
   const existing = readRawSettings();
   const merged: Record<string, unknown> = stripSecretStorageMeta({ ...data });
-  // Preserve persisted vaultPath if renderer saves settings without it.
-  if (!('vaultPath' in merged) && typeof existing.vaultPath === 'string') {
+  // vaultPath is main-process-owned (updated via persistVaultPath / vault:openFolder).
+  // Never let a stale renderer snapshot overwrite the active persisted vault path.
+  delete merged.vaultPath;
+  if (typeof existing.vaultPath === 'string' && existing.vaultPath.trim()) {
     merged.vaultPath = existing.vaultPath;
   }
 
@@ -155,6 +158,10 @@ export function registerIpcHandlers(vaultRoot: string) {
 
   ipcMain.handle('vault:listFiles', async () => {
     return listFiles();
+  });
+
+  ipcMain.handle('vault:listFolders', async () => {
+    return listFolders();
   });
 
   ipcMain.handle('vault:readFile', async (_event, filePath: string) => {

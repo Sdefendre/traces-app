@@ -9,6 +9,7 @@ import { useUIStore } from '@/stores/ui-store';
 
 interface VaultState {
   files: string[];
+  folders: string[];
   graphData: GraphData;
   activeFile: string | null;
   loading: boolean;
@@ -23,6 +24,7 @@ interface VaultState {
 
 export const useVaultStore = create<VaultState>((set, get) => ({
   files: [],
+  folders: [],
   graphData: { nodes: [], edges: [] },
   activeFile: null,
   loading: true,
@@ -31,14 +33,16 @@ export const useVaultStore = create<VaultState>((set, get) => ({
   loadVault: async () => {
     set({ loading: true });
     try {
-      const [files, graphData, vaultPath] = await Promise.all([
+      const [files, folders, graphData, vaultPath] = await Promise.all([
         electronAPI.listFiles(),
+        electronAPI.listFolders(),
         electronAPI.getGraphData(), // watcher also pushes vault:graphUpdate after bootstrap
         electronAPI.getVaultPath(),
       ]);
       const vaultName = vaultPath ? folderName(vaultPath) : 'Traces Vault';
       set({
         files: files.map(normalizeRelativePath),
+        folders: folders.map(normalizeRelativePath),
         graphData,
         vaultName,
         loading: false,
@@ -60,8 +64,14 @@ export const useVaultStore = create<VaultState>((set, get) => ({
 
   refreshFiles: async () => {
     try {
-      const files = await electronAPI.listFiles();
-      set({ files: files.map((f) => normalizeRelativePath(f)) });
+      const [files, folders] = await Promise.all([
+        electronAPI.listFiles(),
+        electronAPI.listFolders(),
+      ]);
+      set({
+        files: files.map((f) => normalizeRelativePath(f)),
+        folders: folders.map((f) => normalizeRelativePath(f)),
+      });
     } catch (err) {
       console.error('Failed to refresh files:', err);
     }

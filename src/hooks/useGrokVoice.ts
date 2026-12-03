@@ -225,8 +225,10 @@ export function useGrokVoice({
     setState('idle');
   }, [cleanup, setState]);
 
-  const connect = useCallback(async () => {
+  const connect = useCallback(async (instructionsOverride?: string) => {
     if (stateRef.current === 'connecting' || stateRef.current === 'connected') return;
+
+    const initialInstructionsValue = instructionsOverride ?? instructions ?? '';
 
     const attempt = ++connectAttemptRef.current;
     const isAborted = () => connectAttemptRef.current !== attempt;
@@ -347,7 +349,7 @@ export function useGrokVoice({
         setState('connected');
 
         const initialVoice = voice || 'Ara';
-        const initialInstructions = instructions || '';
+        const initialInstructions = initialInstructionsValue;
         lastSentVoiceRef.current = initialVoice;
         lastSentInstructionsRef.current = initialInstructions;
 
@@ -533,9 +535,9 @@ export function useGrokVoice({
     }
   }, [apiKey, voice, instructions, cleanup, disconnect, setState, stopPlayback]);
 
-  // Update session instructions and voice only when they actually change mid-session
+  // Update session instructions and voice when connected or when they change mid-session
   useEffect(() => {
-    if (stateRef.current === 'connected' && wsRef.current?.readyState === WebSocket.OPEN) {
+    if (state === 'connected' && wsRef.current?.readyState === WebSocket.OPEN) {
       const payload: { instructions?: string; voice?: string } = {};
       if (instructions && instructions !== lastSentInstructionsRef.current) {
         payload.instructions = instructions;
@@ -552,7 +554,7 @@ export function useGrokVoice({
         }));
       }
     }
-  }, [instructions, voice]);
+  }, [instructions, voice, state]);
 
   // Cleanup on unmount
   useEffect(() => {

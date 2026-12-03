@@ -41,6 +41,7 @@ export interface SaveSettingsResult {
 export interface ElectronAPI {
   getVaultPath: () => Promise<string>;
   listFiles: () => Promise<string[]>;
+  listFolders: () => Promise<string[]>;
   readFile: (filePath: string) => Promise<string>;
   writeFile: (filePath: string, content: string) => Promise<void>;
   createFile: (filePath: string, content?: string) => Promise<void>;
@@ -86,6 +87,12 @@ export const electronAPI = {
     const api = getAPI();
     if (!api) return [];
     return api.listFiles();
+  },
+
+  async listFolders(): Promise<string[]> {
+    const api = getAPI();
+    if (!api || typeof api.listFolders !== 'function') return [];
+    return api.listFolders();
   },
 
   async readFile(filePath: string): Promise<string> {

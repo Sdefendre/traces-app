@@ -226,14 +226,13 @@ export function ChatPanel() {
   // Persistent chat state (survives panel collapse when clearChatOnClose is false)
   const messages = useChatStore((s) => s.messages);
   const error = useChatStore((s) => s.error);
+  const loading = useChatStore((s) => s.loading);
   const setMessages = useChatStore((s) => s.setMessages);
   const setError = useChatStore((s) => s.setError);
   const clearChat = useChatStore((s) => s.clearChat);
 
   const [input, setInput] = useState('');
-  const [loading, setLoading] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const sendingRef = useRef(false);
   const assistantStreamIdRef = useRef<string | null>(null);
 
   const pickFallbackModel = useCallback((): { provider: Provider; model: string } => {
@@ -340,11 +339,8 @@ export function ChatPanel() {
     setVoiceProvider(appSettings.voice.voiceProvider ?? 'openai');
   }, [appSettings.voice.voiceProvider]);
 
-  // Only watch editor content changes while voice mode is active, debounced so typing doesn't spam session.update.
-  useEffect(() => {
-    if (!voiceMode) return;
-
-    setVoiceSessionTimestamp(
+  const formatVoiceTimestamp = useCallback(
+    () =>
       new Date().toLocaleString('en-US', {
         weekday: 'long',
         year: 'numeric',
@@ -354,7 +350,13 @@ export function ChatPanel() {
         minute: '2-digit',
         timeZoneName: 'short',
       }),
-    );
+    [],
+  );
+
+  // Only watch editor content changes while voice mode is active, debounced so typing doesn't spam session.update.
+  useEffect(() => {
+    if (!voiceMode) return;
+
     setVoiceNotePreview(buildVoiceNotePreview(useEditorStore.getState().getActiveTab()));
 
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -371,20 +373,26 @@ export function ChatPanel() {
     };
   }, [voiceMode, activeTabPath]);
 
-  const voiceInstructions = useMemo(() => {
-    const modelName = voiceProvider === 'grok' ? 'Grok realtime' : 'gpt-realtime';
-    const providerName = voiceProvider === 'grok' ? 'xAI' : 'OpenAI';
-    const dateLine = voiceSessionTimestamp
-      ? `\n\nThe current date and time is ${voiceSessionTimestamp}.`
-      : '';
-    const base = `You are TracesAI, a voice AI assistant embedded in a knowledge management app called Traces. You are running on the ${modelName} model from ${providerName}. Be conversational, helpful, and concise in your spoken responses. If the user asks what you are, tell them you are TracesAI. You have tools to manage the user's vault: list_files, read_file, write_file, edit_file, delete_file, and search_files. Use these tools when the user asks about their notes, wants to create or edit files, or search their vault.
+  const composeVoiceInstructions = useCallback(
+    (timestamp: string, notePreview: string) => {
+      const modelName = voiceProvider === 'grok' ? 'Grok realtime' : 'gpt-realtime';
+      const providerName = voiceProvider === 'grok' ? 'xAI' : 'OpenAI';
+      const dateLine = timestamp ? `\n\nThe current date and time is ${timestamp}.` : '';
+      const base = `You are TracesAI, a voice AI assistant embedded in a knowledge management app called Traces. You are running on the ${modelName} model from ${providerName}. Be conversational, helpful, and concise in your spoken responses. If the user asks what you are, tell them you are TracesAI. You have tools to manage the user's vault: list_files, read_file, write_file, edit_file, delete_file, and search_files. Use these tools when the user asks about their notes, wants to create or edit files, or search their vault.
 
 You also have voice tools: list_voices (to show available voices) and change_voice (to switch your voice). Use list_voices when the user asks what voices you have or what options are available. Use change_voice when the user asks you to change your voice, sound different, or switch to another voice.
 
 The user's current vault is called "${vaultName}" and contains ${fileCount} note${fileCount === 1 ? '' : 's'}.${dateLine}`;
-    const custom = appSettings.customSystemPrompt?.trim();
-    return (custom ? `${custom}\n\n${base}` : base) + voiceNotePreview;
-  }, [voiceProvider, vaultName, fileCount, voiceSessionTimestamp, voiceNotePreview, appSettings.customSystemPrompt]);
+      const custom = appSettings.customSystemPrompt?.trim();
+      return (custom ? `${custom}\n\n${base}` : base) + notePreview;
+    },
+    [voiceProvider, vaultName, fileCount, appSettings.customSystemPrompt],
+  );
+
+  const voiceInstructions = useMemo(
+    () => composeVoiceInstructions(voiceSessionTimestamp, voiceNotePreview),
+    [composeVoiceInstructions, voiceSessionTimestamp, voiceNotePreview],
+  );
 
   // Custom tool executor: handle voice tools in renderer (for correct provider + settings sync), delegate rest to main process
   const executeVoiceTool = useCallback(
@@ -468,14 +476,30 @@ The user's current vault is called "${vaultName}" and contains ${fileCount} note
       return;
     }
 
+    // Populate note context and timestamp before connecting so the initial session includes the open note.
+    const freshTimestamp = formatVoiceTimestamp();
+    const freshNotePreview = buildVoiceNotePreview(useEditorStore.getState().getActiveTab());
+    setVoiceSessionTimestamp(freshTimestamp);
+    setVoiceNotePreview(freshNotePreview);
+    const freshInstructions = composeVoiceInstructions(freshTimestamp, freshNotePreview);
+
     setVoiceMode(true);
     setError(null);
-    voiceConnect().catch((err) => {
+    voiceConnect(freshInstructions).catch((err) => {
       const msg = err instanceof Error ? err.message : 'Voice connection failed';
       setError(msg);
       setVoiceMode(false);
     });
-  }, [voiceMode, voiceConnect, voiceDisconnect, voiceProvider, appSettings.apiKeys, setError]);
+  }, [
+    voiceMode,
+    voiceConnect,
+    voiceDisconnect,
+    voiceProvider,
+    appSettings.apiKeys,
+    setError,
+    formatVoiceTimestamp,
+    composeVoiceInstructions,
+  ]);
 
   // Get enabled models from settings
   const enabledAnthropicModels = appSettings.enabledModels.anthropic;
@@ -744,7 +768,7 @@ The user's current vault is called "${vaultName}" and contains ${fileCount} note
 
   // Send message
   const handleSubmit = async () => {
-    if (sendingRef.current || !input.trim() || loading) return;
+    if (!input.trim() || useChatStore.getState().loading) return;
 
     const apiKey = getApiKey(provider);
 
@@ -757,7 +781,9 @@ The user's current vault is called "${vaultName}" and contains ${fileCount} note
       return;
     }
 
-    sendingRef.current = true;
+    const requestConversationId = useChatStore.getState().beginRequest();
+    if (requestConversationId === null) return;
+
     const messageId = `user-${Date.now()}`;
     const userMessage: ChatMessage = { id: messageId, role: 'user', content: input };
     const historyBeforeSend = useChatStore.getState().messages;
@@ -774,10 +800,10 @@ The user's current vault is called "${vaultName}" and contains ${fileCount} note
       chatgptDisplayName,
     );
 
-    setMessages([...historyBeforeSend, userMessage]);
+    useChatStore.getState().applyForConversation(requestConversationId, () => ({
+      messages: [...historyBeforeSend, userMessage],
+    }));
     setInput('');
-    setLoading(true);
-    setError(null);
 
     try {
       const data = await electronAPI.chat({
@@ -790,14 +816,16 @@ The user's current vault is called "${vaultName}" and contains ${fileCount} note
       });
 
       const toolCalls = data.toolCalls || [];
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: 'assistant',
-          content: data.message || 'No response',
-          toolCalls,
-        },
-      ]);
+      useChatStore.getState().applyForConversation(requestConversationId, (state) => ({
+        messages: [
+          ...state.messages,
+          {
+            role: 'assistant',
+            content: data.message || 'No response',
+            toolCalls,
+          },
+        ],
+      }));
 
       if (isByoAgentId(provider)) {
         refreshFiles();
@@ -806,13 +834,16 @@ The user's current vault is called "${vaultName}" and contains ${fileCount} note
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to connect to AI service';
-      // Drop the failed user turn so retries never send consecutive user roles, and restore draft text.
-      setMessages((prev) => prev.filter((m) => m.id !== messageId));
-      setInput((current) => (current.trim() ? current : userMessage.content));
-      setError(msg);
+      // Drop the failed user turn only if this conversation is still active.
+      const stillActive = useChatStore.getState().applyForConversation(requestConversationId, (state) => ({
+        messages: state.messages.filter((m) => m.id !== messageId),
+        error: msg,
+      }));
+      if (stillActive) {
+        setInput((current) => (current.trim() ? current : userMessage.content));
+      }
     } finally {
-      sendingRef.current = false;
-      setLoading(false);
+      useChatStore.getState().finishRequest(requestConversationId);
     }
   };
 

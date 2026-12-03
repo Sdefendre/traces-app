@@ -43,6 +43,27 @@ export async function listFiles(): Promise<string[]> {
   return files.sort();
 }
 
+export async function listFolders(): Promise<string[]> {
+  const folders: string[] = [];
+
+  async function walk(dir: string) {
+    const entries = await fs.readdir(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (entry.name.startsWith('.') || IGNORE_DIRS.includes(entry.name)) {
+        continue;
+      }
+      if (entry.isDirectory()) {
+        const fullPath = path.join(dir, entry.name);
+        folders.push(normalizeRelativePath(path.relative(vaultRoot, fullPath)));
+        await walk(fullPath);
+      }
+    }
+  }
+
+  await walk(vaultRoot);
+  return folders.sort();
+}
+
 export async function readFile(filePath: string): Promise<string> {
   const resolved = await safePath(filePath);
   return fs.readFile(resolved, 'utf-8');

@@ -157,18 +157,18 @@ async function main() {
     await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
   }
 
-  // 4. Regression guard: ChatPanel checks missing API key before acquiring sendingRef
+  // 4. Regression guard: ChatPanel checks missing API key before acquiring persistent request lock
   const chatPanelPath = path.resolve(__dirname, '../../../src/components/chat/ChatPanel.tsx');
   const chatSource = readFileSync(chatPanelPath, 'utf8');
   const submitStart = chatSource.indexOf('const handleSubmit = async () => {');
   assert.ok(submitStart !== -1, 'handleSubmit exists in ChatPanel.tsx');
-  const submitSlice = chatSource.slice(submitStart, submitStart + 600);
+  const submitSlice = chatSource.slice(submitStart, submitStart + 700);
   const keyGuardIdx = submitSlice.indexOf("Add an API key for this provider");
-  const lockSetIdx = submitSlice.indexOf('sendingRef.current = true;');
-  assert.ok(keyGuardIdx !== -1 && lockSetIdx !== -1, 'missing key guard and sendingRef lock present');
+  const lockSetIdx = submitSlice.indexOf('useChatStore.getState().beginRequest()');
+  assert.ok(keyGuardIdx !== -1 && lockSetIdx !== -1, 'missing key guard and beginRequest lock present');
   assert.ok(
     keyGuardIdx < lockSetIdx,
-    'ChatPanel must check for missing API key before setting sendingRef.current = true',
+    'ChatPanel must check for missing API key before calling beginRequest()',
   );
   assert.ok(
     submitSlice.includes("provider !== 'chatgpt'"),
@@ -201,6 +201,58 @@ async function main() {
   uiStore.getState().setChatOpen(false);
   assert.equal(chatStore.getState().messages.length, 0, 'chat history clears on close when clearChatOnClose is true');
   assert.equal(chatStore.getState().error, null, 'chat error clears on close when clearChatOnClose is true');
+
+  // 6. Stale in-flight request completions are rejected after clearChat(), and concurrent sends are blocked
+  const req1 = chatStore.getState().beginRequest();
+  assert.notEqual(req1, null, 'first request acquires persistent loading lock');
+  assert.equal(chatStore.getState().loading, true);
+  assert.equal(chatStore.getState().beginRequest(), null, 'concurrent request blocked while loading');
+  chatStore.getState().applyForConversation(req1!, () => ({
+    messages: [{ id: 'u-live', role: 'user', content: 'In-flight turn' }],
+  }));
+  // User closes Chat with clearChatOnClose = true before the response arrives
+  chatStore.getState().clearChat();
+  assert.equal(chatStore.getState().loading, false);
+  assert.equal(chatStore.getState().messages.length, 0);
+  // Stale response from req1 arrives later — must be ignored
+  const applied = chatStore.getState().applyForConversation(req1!, (state) => ({
+    messages: [...state.messages, { role: 'assistant', content: 'Orphan reply' }],
+  }));
+  assert.equal(applied, false, 'stale request completion rejected after clearChat');
+  assert.equal(chatStore.getState().messages.length, 0, 'cleared chat remains empty');
+  // Starting a fresh request req2 must not be cleared by req1.finishRequest()
+  const req2 = chatStore.getState().beginRequest();
+  assert.notEqual(req2, null);
+  chatStore.getState().finishRequest(req1!);
+  assert.equal(chatStore.getState().loading, true, 'stale finishRequest does not clear newer loading state');
+  chatStore.getState().finishRequest(req2!);
+  assert.equal(chatStore.getState().loading, false);
+
+  // 7. Regression guard: voice hooks sync instructions when connection transitions to connected
+  const realtimeSource = readFileSync(
+    path.resolve(__dirname, '../../../src/hooks/useRealtimeVoice.ts'),
+    'utf8',
+  );
+  const grokSource = readFileSync(
+    path.resolve(__dirname, '../../../src/hooks/useGrokVoice.ts'),
+    'utf8',
+  );
+  assert.match(realtimeSource, /\[instructions,\s*voice,\s*state\]/, 'useRealtimeVoice syncs on state change');
+  assert.match(grokSource, /\[instructions,\s*voice,\s*state\]/, 'useGrokVoice syncs on state change');
+  assert.ok(
+    chatSource.includes('voiceConnect(freshInstructions)'),
+    'ChatPanel populates voice note context before connecting',
+  );
+
+  // 8. Regression guard: saveSettings strips incoming vaultPath so renderer cannot overwrite active vault
+  const handlersSource = readFileSync(
+    path.resolve(__dirname, '../../../main/ipc/handlers.ts'),
+    'utf8',
+  );
+  assert.ok(
+    handlersSource.includes('delete merged.vaultPath;'),
+    'saveSettings treats vaultPath as main-process-owned',
+  );
 
   console.log('chat-settings verification passed');
 }

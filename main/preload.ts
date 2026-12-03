@@ -3,6 +3,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 contextBridge.exposeInMainWorld('electronAPI', {
   getVaultPath: () => ipcRenderer.invoke('vault:getVaultPath'),
   listFiles: () => ipcRenderer.invoke('vault:listFiles'),
+  listFolders: () => ipcRenderer.invoke('vault:listFolders'),
   readFile: (filePath: string) => ipcRenderer.invoke('vault:readFile', filePath),
   writeFile: (filePath: string, content: string) =>
     ipcRenderer.invoke('vault:writeFile', filePath, content),
