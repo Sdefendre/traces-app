@@ -318,6 +318,7 @@ export function SettingsPanel() {
   const editorLightMode = useUIStore((s) => s.editorLightMode);
   const toggleEditorTheme = useUIStore((s) => s.toggleEditorTheme);
   const settings = useSettingsStore((s) => s.settings);
+  const secretStorageWarning = useSettingsStore((s) => s.secretStorageWarning);
   const loadSettings = useSettingsStore((s) => s.loadSettings);
   const updateSettings = useSettingsStore((s) => s.updateSettings);
   const setApiKey = useSettingsStore((s) => s.setApiKey);
@@ -334,7 +335,10 @@ export function SettingsPanel() {
   const [chatgptModels, setChatgptModels] = useState<ChatGptModelInfo[]>([]);
   const [chatgptSigningIn, setChatgptSigningIn] = useState(false);
   const [chatgptBusy, setChatgptBusy] = useState(false);
-  const [chatgptNotice, setChatgptNotice] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
+  const [chatgptNotice, setChatgptNotice] = useState<{
+    tone: 'success' | 'error' | 'warning';
+    text: string;
+  } | null>(null);
 
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const chatgptAccountSelectId = useId();
@@ -424,15 +428,19 @@ export function SettingsPanel() {
         setChatgptModels(models);
         if (res.status.planUsageEnabled) {
           const currentSettings = useSettingsStore.getState().settings;
+          let successText = 'Signed in with ChatGPT.';
           if (!hasConfiguredApiKeys(currentSettings)) {
             updateSettings({
               defaultProvider: 'chatgpt',
               defaultModel: models[0]?.slug ?? '',
             });
-            setChatgptNotice({ tone: 'success', text: 'Signed in. Default provider set to ChatGPT.' });
-          } else {
-            setChatgptNotice({ tone: 'success', text: 'Signed in with ChatGPT.' });
+            successText = 'Signed in. Default provider set to ChatGPT.';
           }
+          setChatgptNotice(
+            res.warning
+              ? { tone: 'warning', text: `${successText} ${res.warning}` }
+              : { tone: 'success', text: successText },
+          );
         } else {
           setChatgptNotice({
             tone: 'error',
@@ -688,6 +696,15 @@ export function SettingsPanel() {
             {/* ============ AI & Models ============ */}
             {activeSection === 'ai' && (
               <>
+                {secretStorageWarning && (
+                  <p
+                    role="alert"
+                    className="text-sm text-amber-200 bg-amber-500/10 border border-amber-500/25 rounded-xl px-4 py-3"
+                  >
+                    {secretStorageWarning}
+                  </p>
+                )}
+
                 {/* ChatGPT (Sign in with ChatGPT) */}
                 <div>
                   <SectionHeader>ChatGPT</SectionHeader>
@@ -852,8 +869,14 @@ export function SettingsPanel() {
 
                     {chatgptNotice && (
                       <p
-                        role={chatgptNotice.tone === 'error' ? 'alert' : 'status'}
-                        className={`text-xs ${chatgptNotice.tone === 'error' ? 'text-red-400' : 'text-emerald-400'}`}
+                        role={chatgptNotice.tone === 'error' || chatgptNotice.tone === 'warning' ? 'alert' : 'status'}
+                        className={`text-xs ${
+                          chatgptNotice.tone === 'error'
+                            ? 'text-red-400'
+                            : chatgptNotice.tone === 'warning'
+                              ? 'text-amber-300'
+                              : 'text-emerald-400'
+                        }`}
                       >
                         {chatgptNotice.text}
                       </p>
@@ -889,7 +912,7 @@ export function SettingsPanel() {
                 <div>
                   <div className="flex items-center gap-3 mb-4">
                     <SectionHeader>API Keys</SectionHeader>
-                    {apiKeysSavedAt != null && (
+                    {apiKeysSavedAt != null && !secretStorageWarning && (
                       <span role="status" className="text-xs text-emerald-400 font-medium">Saved</span>
                     )}
                   </div>

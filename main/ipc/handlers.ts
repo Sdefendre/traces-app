@@ -2,6 +2,13 @@ import { ipcMain, app, safeStorage, shell } from 'electron';
 import fs from 'fs';
 import path from 'path';
 import {
+  SECRET_STORAGE_META_KEY,
+  decodeApiKeysFromDisk,
+  encodeApiKeysForDisk,
+  getSecretStorageStatus,
+  stripSecretStorageMeta,
+} from './secret-storage';
+import {
   setVaultRoot,
   getVaultRoot,
   listFiles,
@@ -31,7 +38,9 @@ import { replaceAllLiteral } from '../../shared/replace-text';
 
 const OPENAI_VOICES = ['alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse'];
 const GROK_VOICES = ['Ara', 'Rex', 'Sal', 'Eve', 'Leo'];
-const ENC_PREFIX = 'enc:v1:';
+
+// API keys typed this session when the OS keyring cannot encrypt them.
+let sessionApiKeys: Record<string, string> | null = null;
 
 function getSettingsPath(): string {
   return path.join(app.getPath('userData'), 'settings.json');
@@ -52,73 +61,86 @@ function readRawSettings(): Record<string, unknown> {
 function writeSettingsAtomic(data: Record<string, unknown>): void {
   const settingsPath = getSettingsPath();
   fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
+  const stripped = stripSecretStorageMeta(data);
+  const incomingKeys = asKeyMap(stripped.apiKeys);
+  const payload = incomingKeys
+    ? {
+        ...stripped,
+        apiKeys: encodeApiKeysForDisk(incomingKeys, incomingKeys, safeStorage).apiKeys,
+      }
+    : stripped;
   const tmpPath = `${settingsPath}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), {
+  fs.writeFileSync(tmpPath, JSON.stringify(payload, null, 2), {
     encoding: 'utf-8',
     mode: 0o600,
   });
   fs.renameSync(tmpPath, settingsPath);
 }
 
-function encryptApiKeys(data: Record<string, unknown>): Record<string, unknown> {
-  const rawKeys = data.apiKeys;
-  if (!rawKeys || typeof rawKeys !== 'object' || Array.isArray(rawKeys)) {
-    return data;
-  }
-  if (!safeStorage.isEncryptionAvailable()) {
-    return data;
-  }
-  const encrypted: Record<string, unknown> = {};
-  for (const [provider, value] of Object.entries(rawKeys as Record<string, unknown>)) {
-    if (typeof value === 'string' && value.length > 0 && !value.startsWith(ENC_PREFIX)) {
-      encrypted[provider] = ENC_PREFIX + safeStorage.encryptString(value).toString('base64');
-    } else {
-      encrypted[provider] = value;
-    }
-  }
-  return { ...data, apiKeys: encrypted };
+function asKeyMap(value: unknown): Record<string, unknown> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  return value as Record<string, unknown>;
 }
 
-function decryptApiKeys(data: Record<string, unknown>): Record<string, unknown> {
-  const rawKeys = data.apiKeys;
-  if (!rawKeys || typeof rawKeys !== 'object' || Array.isArray(rawKeys)) {
-    return data;
-  }
-  const canDecrypt = safeStorage.isEncryptionAvailable();
-  const decrypted: Record<string, unknown> = {};
-  for (const [provider, value] of Object.entries(rawKeys as Record<string, unknown>)) {
-    if (typeof value === 'string' && value.startsWith(ENC_PREFIX)) {
-      if (!canDecrypt) {
-        decrypted[provider] = '';
-        continue;
-      }
-      try {
-        const buf = Buffer.from(value.slice(ENC_PREFIX.length), 'base64');
-        decrypted[provider] = safeStorage.decryptString(buf);
-      } catch (err) {
-        console.warn(`Failed to decrypt stored API key for ${provider}:`, err);
-        decrypted[provider] = '';
-      }
-    } else {
-      // Legacy plaintext keys remain readable transparently.
-      decrypted[provider] = value;
-    }
-  }
-  return { ...data, apiKeys: decrypted };
+export interface SaveSettingsResult {
+  secretsPersisted: boolean;
+  warning: string | null;
 }
 
 export function loadSettings(): Record<string, unknown> {
-  return decryptApiKeys(readRawSettings());
+  const raw = readRawSettings();
+  const decoded = decodeApiKeysFromDisk(asKeyMap(raw.apiKeys), safeStorage);
+  if (decoded.shouldRewrite) {
+    // Upgrade path: legacy plaintext must keep working this session even when we
+    // cannot re-encrypt. Scrub the file, but seed session memory first.
+    if (!safeStorage.isEncryptionAvailable()) {
+      const nextSession: Record<string, string> = { ...(sessionApiKeys ?? {}) };
+      for (const [provider, value] of Object.entries(decoded.apiKeys)) {
+        if (typeof value === 'string' && value.length > 0) {
+          nextSession[provider] = value;
+        }
+      }
+      sessionApiKeys = Object.keys(nextSession).length > 0 ? nextSession : null;
+    }
+    const encoded = encodeApiKeysForDisk(decoded.apiKeys, asKeyMap(raw.apiKeys), safeStorage);
+    writeSettingsAtomic({ ...raw, apiKeys: encoded.apiKeys });
+  }
+  const apiKeys = {
+    ...decoded.apiKeys,
+    ...(sessionApiKeys ?? {}),
+  };
+  return {
+    ...raw,
+    apiKeys,
+    [SECRET_STORAGE_META_KEY]: getSecretStorageStatus(safeStorage),
+  };
 }
 
-export function saveSettings(data: Record<string, unknown>): void {
+export function saveSettings(data: Record<string, unknown>): SaveSettingsResult {
   const existing = readRawSettings();
-  const merged: Record<string, unknown> = { ...data };
+  const merged: Record<string, unknown> = stripSecretStorageMeta({ ...data });
   // Preserve persisted vaultPath if renderer saves settings without it.
   if (!('vaultPath' in merged) && typeof existing.vaultPath === 'string') {
     merged.vaultPath = existing.vaultPath;
   }
-  writeSettingsAtomic(encryptApiKeys(merged));
+
+  const incomingKeys = asKeyMap(merged.apiKeys) ?? {};
+  const encoded = encodeApiKeysForDisk(incomingKeys, asKeyMap(existing.apiKeys), safeStorage);
+  if (!encoded.secretsPersisted) {
+    const nextSession: Record<string, string> = {};
+    for (const [provider, value] of Object.entries(incomingKeys)) {
+      if (typeof value === 'string') nextSession[provider] = value;
+    }
+    sessionApiKeys = nextSession;
+  } else {
+    sessionApiKeys = null;
+  }
+
+  writeSettingsAtomic({ ...merged, apiKeys: encoded.apiKeys });
+  return {
+    secretsPersisted: encoded.secretsPersisted,
+    warning: encoded.warning,
+  };
 }
 
 export function persistVaultPath(selectedPath: string): void {
@@ -170,7 +192,7 @@ export function registerIpcHandlers(vaultRoot: string) {
   });
 
   ipcMain.handle('settings:save', async (_event, data: Record<string, unknown>) => {
-    saveSettings(data);
+    return saveSettings(data);
   });
 
   ipcMain.handle(

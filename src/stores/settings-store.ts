@@ -134,6 +134,7 @@ export { ALL_OPENAI_MODELS, ALL_ANTHROPIC_MODELS, ALL_XAI_MODELS, ALL_GOOGLE_MOD
 interface SettingsState {
   settings: AppSettings;
   loaded: boolean;
+  secretStorageWarning: string | null;
   loadSettings: () => Promise<void>;
   updateSettings: (partial: Partial<AppSettings>, options?: { immediate?: boolean }) => void;
   setApiKey: (provider: keyof AppSettings['apiKeys'], key: string) => void;
@@ -142,8 +143,42 @@ interface SettingsState {
 }
 
 const SAVE_DEBOUNCE_MS = 250;
+const SECRET_STORAGE_META_KEY = 'secretStorage';
 let pendingSaveTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingSavePayload: AppSettings | null = null;
+
+function warningFromSaveResult(result: unknown): string | null | undefined {
+  if (!result || typeof result !== 'object') return undefined;
+  if (!('warning' in result)) return undefined;
+  const warning = (result as { warning?: unknown }).warning;
+  if (warning === null) return null;
+  return typeof warning === 'string' ? warning : undefined;
+}
+
+function extractSecretStorageWarning(saved: Record<string, unknown>): {
+  warning: string | null;
+  settingsData: Record<string, unknown>;
+} {
+  const meta = saved[SECRET_STORAGE_META_KEY];
+  const rest = { ...saved };
+  delete rest[SECRET_STORAGE_META_KEY];
+  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) {
+    return { warning: null, settingsData: rest };
+  }
+  const warning = (meta as { warning?: unknown }).warning;
+  return {
+    warning: typeof warning === 'string' ? warning : null,
+    settingsData: rest,
+  };
+}
+
+async function persistSettings(settings: AppSettings): Promise<void> {
+  const result = await electronAPI.saveSettings(settings as unknown as Record<string, unknown>);
+  const warning = warningFromSaveResult(result);
+  if (warning !== undefined) {
+    useSettingsStore.setState({ secretStorageWarning: warning });
+  }
+}
 
 function scheduleSettingsSave(settings: AppSettings, immediate = false) {
   pendingSavePayload = settings;
@@ -154,7 +189,7 @@ function scheduleSettingsSave(settings: AppSettings, immediate = false) {
   if (immediate) {
     const payload = pendingSavePayload;
     pendingSavePayload = null;
-    void electronAPI.saveSettings(payload as unknown as Record<string, unknown>);
+    void persistSettings(payload);
     return;
   }
   pendingSaveTimer = setTimeout(() => {
@@ -162,7 +197,7 @@ function scheduleSettingsSave(settings: AppSettings, immediate = false) {
     if (!pendingSavePayload) return;
     const payload = pendingSavePayload;
     pendingSavePayload = null;
-    void electronAPI.saveSettings(payload as unknown as Record<string, unknown>);
+    void persistSettings(payload);
   }, SAVE_DEBOUNCE_MS);
 }
 
@@ -175,32 +210,34 @@ export async function flushPendingSettingsSave(): Promise<void> {
   if (!pendingSavePayload) return;
   const payload = pendingSavePayload;
   pendingSavePayload = null;
-  await electronAPI.saveSettings(payload as unknown as Record<string, unknown>);
+  await persistSettings(payload);
 }
 
 export const useSettingsStore = create<SettingsState>((set, get) => ({
   settings: { ...DEFAULT_SETTINGS },
   loaded: false,
+  secretStorageWarning: null,
 
   loadSettings: async () => {
     await flushPendingSettingsSave();
     const saved = await electronAPI.loadSettings();
-    if (saved && Object.keys(saved).length > 0) {
-      const merged = { ...DEFAULT_SETTINGS, ...saved } as AppSettings;
+    const { warning, settingsData } = extractSecretStorageWarning(saved ?? {});
+    if (settingsData && Object.keys(settingsData).length > 0) {
+      const merged = { ...DEFAULT_SETTINGS, ...settingsData } as AppSettings;
       // Deep merge nested objects
-      if (saved.apiKeys) {
-        merged.apiKeys = { ...DEFAULT_SETTINGS.apiKeys, ...(saved as Record<string, unknown>).apiKeys as Record<string, string> };
+      if (settingsData.apiKeys) {
+        merged.apiKeys = { ...DEFAULT_SETTINGS.apiKeys, ...settingsData.apiKeys as Record<string, string> };
       }
-      if (saved.enabledModels) {
-        merged.enabledModels = { ...DEFAULT_SETTINGS.enabledModels, ...(saved as Record<string, unknown>).enabledModels as Record<string, string[]> };
+      if (settingsData.enabledModels) {
+        merged.enabledModels = { ...DEFAULT_SETTINGS.enabledModels, ...settingsData.enabledModels as Record<string, string[]> };
       }
-      if (saved.voice) {
-        merged.voice = { ...DEFAULT_SETTINGS.voice, ...(saved as Record<string, unknown>).voice as VoiceSettings };
+      if (settingsData.voice) {
+        merged.voice = { ...DEFAULT_SETTINGS.voice, ...settingsData.voice as VoiceSettings };
       }
-      if (saved.graphVisual) {
+      if (settingsData.graphVisual) {
         merged.graphVisual = {
           ...DEFAULT_SETTINGS.graphVisual,
-          ...(saved as Record<string, unknown>).graphVisual as AppSettings['graphVisual'],
+          ...settingsData.graphVisual as AppSettings['graphVisual'],
         };
       }
       if (!isValidProvider(merged.defaultProvider)) {
@@ -208,9 +245,9 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         merged.defaultModel = DEFAULT_SETTINGS.defaultModel;
       }
       merged.chatgptPlanConfirmed = Boolean(merged.chatgptPlanConfirmed);
-      set({ settings: merged, loaded: true });
+      set({ settings: merged, loaded: true, secretStorageWarning: warning });
     } else {
-      set({ loaded: true });
+      set({ loaded: true, secretStorageWarning: warning });
     }
   },
 
