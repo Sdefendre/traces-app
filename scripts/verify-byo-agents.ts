@@ -2,6 +2,9 @@
  * Pure checks for bring-your-own agent fail-closed helpers.
  * These do not call real CLIs and must not invent credentials.
  */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {
   BYO_AGENTS,
   assertByoReady,
@@ -14,6 +17,7 @@ import {
   redactSecrets,
   type ByoAgentStatus,
 } from '../shared/byo-agents';
+import { resolveWindowsCmdShim } from '../main/ipc/byo-agents';
 
 function expect(condition: boolean, label: string) {
   if (!condition) throw new Error(label);
@@ -136,5 +140,34 @@ expect(extractAssistantText('plain reply') === 'plain reply', 'keeps plain text'
 expect(BYO_AGENTS.codex.loginCommand === 'codex login', 'codex login copy');
 expect(BYO_AGENTS['grok-cli'].loginCommand === 'grok login', 'grok login copy');
 expect(BYO_AGENTS.claude.loginCommand === 'claude auth login', 'claude login copy');
+
+// Verify Windows .cmd shim unwrapping avoids cmd.exe shell execution
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'traces-cmd-shim-'));
+try {
+  const targetDir = path.join(tmpDir, 'node_modules', '@openai', 'codex', 'bin');
+  fs.mkdirSync(targetDir, { recursive: true });
+  const targetJs = path.join(targetDir, 'codex.js');
+  fs.writeFileSync(targetJs, 'console.log("ok");\n', 'utf8');
+
+  const npmCmd = path.join(tmpDir, 'codex.cmd');
+  fs.writeFileSync(
+    npmCmd,
+    '@ECHO off\r\n"%_prog%"  "%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js" %*\r\n',
+    'utf8',
+  );
+  const unwrapped = resolveWindowsCmdShim(npmCmd, '/usr/bin/node');
+  expect(unwrapped !== null, 'unwraps standard npm .cmd shim');
+  expect(unwrapped?.command === '/usr/bin/node', 'invokes node directly without cmd.exe');
+  expect(
+    unwrapped?.prefixArgs.length === 1 && unwrapped.prefixArgs[0] === targetJs,
+    'extracts target JS path from npm .cmd shim',
+  );
+
+  const unknownCmd = path.join(tmpDir, 'custom.cmd');
+  fs.writeFileSync(unknownCmd, '@ECHO off\r\necho custom batch wrapper %*\r\n', 'utf8');
+  expect(resolveWindowsCmdShim(unknownCmd) === null, 'unrecognized .cmd fails closed (no shell:true)');
+} finally {
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+}
 
 console.log('verify-byo-agents ok');

@@ -5,9 +5,12 @@
  * 2. MarkdownEditor re-applies spellCheck and font size whenever tabId changes.
  */
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { createUIStore } from '../src/stores/create-ui-store';
+import { createFolder, listFolders, setVaultRoot } from '../main/ipc/file-system';
 
 const store = createUIStore();
 
@@ -58,4 +61,33 @@ assert.match(
   'MarkdownEditor must re-apply spellCheck when tabId changes',
 );
 
-console.log('sidebar-editor verification passed');
+// Regression guard: MarkdownPreview accepts empty headings (`# `, `## `) without infinite looping
+const previewPath = path.resolve(__dirname, '../../../src/components/editor/MarkdownPreview.tsx');
+const previewSource = readFileSync(previewPath, 'utf8');
+assert.match(
+  previewSource,
+  /\/\^\(#\{1,4\}\) \(\.\*\)\$\/\.exec\(line\)/,
+  'MarkdownPreview heading regex must accept empty headings so the parser always advances',
+);
+
+// Verify listFolders() enumerates empty directories on disk (so collapsed Files restores them)
+async function verifyEmptyFolders() {
+  const tmpVault = await fs.mkdtemp(path.join(os.tmpdir(), 'traces-folders-'));
+  try {
+    setVaultRoot(tmpVault);
+    await createFolder('EmptyTop');
+    await createFolder('Parent/EmptyNested');
+    await fs.mkdir(path.join(tmpVault, '.hidden'), { recursive: true });
+    await fs.mkdir(path.join(tmpVault, 'node_modules'), { recursive: true });
+    const folders = await listFolders();
+    assert.deepEqual(folders, ['EmptyTop', 'Parent', 'Parent/EmptyNested']);
+  } finally {
+    await fs.rm(tmpVault, { recursive: true, force: true });
+  }
+  console.log('sidebar-editor verification passed');
+}
+
+verifyEmptyFolders().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

@@ -58,7 +58,7 @@ function mergeEmptyFolders(nodes: TreeNode[], folders: string[]): TreeNode[] {
 }
 
 export function FileTree() {
-  const { files, activeFile, setActiveFile, refreshFiles, openFolder, vaultName } = useVaultStore();
+  const { files, folders, activeFile, setActiveFile, refreshFiles, openFolder, vaultName } = useVaultStore();
   const { openFile, closeTab } = useEditorStore();
   const {
     toggleSidebar,
@@ -73,13 +73,11 @@ export function FileTree() {
   const [creatingInFolder, setCreatingInFolder] = useState<string | null>(null);
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
-  const [createdFolders, setCreatedFolders] = useState<string[]>([]);
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  // Reset transient folder placeholders when switching vaults.
+  // Reset transient inputs when switching vaults.
   useEffect(() => {
-    setCreatedFolders([]);
     setCreatingInFolder(null);
     setCreatingFolder(false);
     setNewFolderName('');
@@ -101,10 +99,10 @@ export function FileTree() {
   }, [files, trimmedSearch]);
 
   const visibleEmptyFolders = useMemo(() => {
-    if (!trimmedSearch) return createdFolders;
+    if (!trimmedSearch) return folders;
     const q = trimmedSearch.toLowerCase();
-    return createdFolders.filter((f) => f.toLowerCase().includes(q));
-  }, [createdFolders, trimmedSearch]);
+    return folders.filter((f) => f.toLowerCase().includes(q));
+  }, [folders, trimmedSearch]);
 
   const tree = useMemo(
     () => mergeEmptyFolders(buildTree(filteredFiles), visibleEmptyFolders),
@@ -169,7 +167,6 @@ export function FileTree() {
     }
     try {
       await electronAPI.createFolder(sanitized);
-      setCreatedFolders((prev) => (prev.includes(sanitized) ? prev : [...prev, sanitized]));
       await refreshFiles();
       cancelCreateFolder();
     } catch (err) {
@@ -261,7 +258,7 @@ export function FileTree() {
     [refreshFiles, closeTab]
   );
 
-  const hasContent = files.length > 0 || createdFolders.length > 0;
+  const hasContent = files.length > 0 || folders.length > 0;
 
   return (
     <div className="flex flex-col h-full">

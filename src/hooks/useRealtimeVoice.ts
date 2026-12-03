@@ -38,7 +38,7 @@ interface UseRealtimeVoiceOptions {
 
 export interface UseRealtimeVoiceReturn {
   state: VoiceState;
-  connect: () => Promise<void>;
+  connect: (instructionsOverride?: string) => Promise<void>;
   disconnect: () => void;
   audioLevel: number;
 }
@@ -159,9 +159,10 @@ export function useRealtimeVoice({
     setState('idle');
   }, [cleanup, setState]);
 
-  const connect = useCallback(async () => {
+  const connect = useCallback(async (instructionsOverride?: string) => {
     if (stateRef.current === 'connecting' || stateRef.current === 'connected') return;
 
+    const initialInstructions = instructionsOverride ?? instructions;
     const attempt = ++connectAttemptRef.current;
     const isAborted = () => connectAttemptRef.current !== attempt;
     setState('connecting');
@@ -171,12 +172,12 @@ export function useRealtimeVoice({
       const session = await electronAPI.createRealtimeSession({
         apiKey,
         voice,
-        instructions,
+        instructions: initialInstructions,
       });
       if (isAborted()) return;
 
       lastSentVoiceRef.current = voice;
-      lastSentInstructionsRef.current = instructions;
+      lastSentInstructionsRef.current = initialInstructions;
 
       // 2. Create peer connection
       const pc = new RTCPeerConnection();
@@ -444,9 +445,9 @@ export function useRealtimeVoice({
     }
   }, [apiKey, voice, instructions, cleanup, disconnect, setState]);
 
-  // Update session instructions and voice only when they actually change mid-session
+  // Update session instructions and voice when connected or when they change mid-session
   useEffect(() => {
-    if (stateRef.current === 'connected' && dcRef.current?.readyState === 'open') {
+    if (state === 'connected' && dcRef.current?.readyState === 'open') {
       const payload: {
         type: 'realtime';
         instructions?: string;
@@ -470,7 +471,7 @@ export function useRealtimeVoice({
         }));
       }
     }
-  }, [instructions, voice]);
+  }, [instructions, voice, state]);
 
   // Cleanup on unmount
   useEffect(() => {

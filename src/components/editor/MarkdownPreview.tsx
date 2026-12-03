@@ -26,7 +26,7 @@ function isFenceClose(line: string, fence: { char: '`' | '~'; length: number }):
   return Boolean(m && m[1][0] === fence.char && m[1].length >= fence.length);
 }
 
-function renderMarkdown(source: string, resolve: WikiResolver): string {
+export function renderMarkdown(source: string, resolve: WikiResolver): string {
   const applyInline = (text: string) => applyInlineWith(text, resolve);
   // Normalize CRLF/CR to LF and escape HTML entities to prevent injection.
   const escaped = source
@@ -65,10 +65,13 @@ function renderMarkdown(source: string, resolve: WikiResolver): string {
     }
 
     // Headings (# to ####) — single line so following lists/text stay separate blocks
-    const headingMatch = /^(#{1,4}) (.+)$/.exec(line);
+    const headingMatch = /^(#{1,4}) (.*)$/.exec(line);
     if (headingMatch) {
       const level = headingMatch[1].length;
-      rendered.push(`<h${level} class="md-h${level}">${applyInline(headingMatch[2])}</h${level}>`);
+      const text = headingMatch[2].trim();
+      if (text) {
+        rendered.push(`<h${level} class="md-h${level}">${applyInline(headingMatch[2])}</h${level}>`);
+      }
       i++;
       continue;
     }
@@ -124,9 +127,12 @@ function renderMarkdown(source: string, resolve: WikiResolver): string {
       paraLines.push(cur);
       i++;
     }
-    if (paraLines.length > 0) {
-      rendered.push(`<p class="md-p">${applyInline(paraLines.join('<br />'))}</p>`);
+    if (paraLines.length === 0) {
+      // Defensive fallback: always consume the line so the parser can never loop indefinitely.
+      paraLines.push(lines[i]);
+      i++;
     }
+    rendered.push(`<p class="md-p">${applyInline(paraLines.join('<br />'))}</p>`);
   }
 
   return rendered.join('');

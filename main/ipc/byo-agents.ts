@@ -300,6 +300,64 @@ async function launchLogin(binary: string, args: string[]): Promise<string> {
   return 'Sign-in started. Finish it in the browser or terminal, then click Recheck.';
 }
 
+/**
+ * Unwrap Windows npm/pnpm/yarn `.cmd`/`.bat` shims so we can spawn the underlying
+ * `node <script.js>` or `.exe` directly with `shell: false`. Passing user prompts
+ * through `cmd.exe` (`shell: true`) would expose them to shell metacharacter
+ * injection and break multi-line/spaced arguments.
+ */
+export function resolveWindowsCmdShim(
+  cmdPath: string,
+  nodeExecPath: string = process.execPath,
+): { command: string; prefixArgs: string[] } | null {
+  let content: string;
+  try {
+    content = fs.readFileSync(cmdPath, 'utf8');
+  } catch {
+    return null;
+  }
+
+  const cmdDir = path.dirname(cmdPath);
+  const expandDir = (raw: string) =>
+    path.resolve(cmdDir, raw.replace(/%~?dp0%?[\\/]?/gi, '').replace(/\\/g, path.sep));
+
+  // Standard npm/pnpm Node shim: `"%_prog%" ... "%dp0%\node_modules\...\cli.js" %*`
+  const nodeShimMatch =
+    /"(?:%_prog%|node(?:\.exe)?)"\s+((?:--[^\s"]+\s+)*)"([^"]+\.(?:m?js|cjs))"\s+%\*/i.exec(
+      content,
+    );
+  if (nodeShimMatch) {
+    const nodeFlags = nodeShimMatch[1]
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    const scriptPath = expandDir(nodeShimMatch[2]);
+    if (fs.existsSync(scriptPath)) {
+      return { command: nodeExecPath, prefixArgs: [...nodeFlags, scriptPath] };
+    }
+  }
+
+  // Fallback pattern: any quoted `%dp0%` / `%~dp0` `.js`/`.mjs`/`.cjs` target before `%*`
+  const jsTargetMatch = /"((?:%~?dp0%?)[^"]+\.(?:m?js|cjs))"\s+%\*/i.exec(content);
+  if (jsTargetMatch) {
+    const scriptPath = expandDir(jsTargetMatch[1]);
+    if (fs.existsSync(scriptPath)) {
+      return { command: nodeExecPath, prefixArgs: [scriptPath] };
+    }
+  }
+
+  // Native binary shim: `"%~dp0\...\tool.exe" %*`
+  const exeTargetMatch = /"((?:%~?dp0%?)[^"]+\.exe)"\s+%\*/i.exec(content);
+  if (exeTargetMatch) {
+    const exePath = expandDir(exeTargetMatch[1]);
+    if (fs.existsSync(exePath)) {
+      return { command: exePath, prefixArgs: [] };
+    }
+  }
+
+  return null;
+}
+
 function runCommand(input: {
   command: string;
   args: string[];
@@ -308,13 +366,28 @@ function runCommand(input: {
   env: NodeJS.ProcessEnv;
 }): Promise<CommandResult> {
   return new Promise((resolve, reject) => {
-    const needsShell =
-      process.platform === 'win32' && /\.(cmd|bat)$/i.test(input.command);
-    const child = spawn(input.command, input.args, {
+    let spawnCommand = input.command;
+    let spawnArgs = input.args;
+
+    if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(input.command)) {
+      const unwrapped = resolveWindowsCmdShim(input.command);
+      if (!unwrapped) {
+        reject(
+          new Error(
+            `Refusing to execute Windows batch wrapper "${path.basename(input.command)}" through cmd.exe. Install the CLI as a native executable or standard npm package.`,
+          ),
+        );
+        return;
+      }
+      spawnCommand = unwrapped.command;
+      spawnArgs = [...unwrapped.prefixArgs, ...input.args];
+    }
+
+    const child = spawn(spawnCommand, spawnArgs, {
       cwd: input.cwd,
       env: input.env,
       stdio: ['ignore', 'pipe', 'pipe'],
-      ...(needsShell ? { shell: true } : {}),
+      shell: false,
     });
     let stdout = '';
     let stderr = '';
