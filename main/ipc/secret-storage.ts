@@ -122,10 +122,9 @@ export function decryptSecret(value: unknown, storage: SafeStorageLike): Decrypt
   }
 
   // Legacy plaintext left on disk by older builds.
-  if (storage.isEncryptionAvailable()) {
-    return { value, wasLegacyPlaintext: true, shouldRewrite: true };
-  }
-  return { value: null, wasLegacyPlaintext: true, shouldRewrite: true };
+  // Always return the value so callers can keep it in session memory, then rewrite
+  // the file (encrypt when possible, otherwise scrub). Never leave plaintext on disk.
+  return { value, wasLegacyPlaintext: true, shouldRewrite: true };
 }
 
 export function encodeApiKeysForDisk(
@@ -142,9 +141,13 @@ export function encodeApiKeysForDisk(
       typeof existingOnDisk?.[provider] === 'string' ? (existingOnDisk[provider] as string) : '';
 
     if (!incomingStr) {
-      // Empty incoming: delete leftover plaintext, but keep an existing encrypted blob
-      // when we simply could not decrypt it (keyring down).
-      apiKeys[provider] = existingStr.startsWith(SECRET_ENC_PREFIX) ? existingStr : '';
+      // Empty means delete when the keyring works. Only keep ciphertext when we
+      // could not decrypt it because encryption is unavailable.
+      if (!encryptionAvailable && existingStr.startsWith(SECRET_ENC_PREFIX)) {
+        apiKeys[provider] = existingStr;
+      } else {
+        apiKeys[provider] = '';
+      }
       continue;
     }
 
@@ -162,7 +165,9 @@ export function encodeApiKeysForDisk(
     apiKeys[provider] = encryptSecret(incomingStr, storage);
   }
 
-  if (existingOnDisk) {
+  // Providers omitted from the incoming map: keep their ciphertext only while the
+  // keyring is down. When encryption works, omission means the key is gone.
+  if (existingOnDisk && !encryptionAvailable) {
     for (const [provider, value] of Object.entries(existingOnDisk)) {
       if (provider in apiKeys) continue;
       if (typeof value === 'string' && value.startsWith(SECRET_ENC_PREFIX)) {

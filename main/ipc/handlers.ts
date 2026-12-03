@@ -91,6 +91,17 @@ export function loadSettings(): Record<string, unknown> {
   const raw = readRawSettings();
   const decoded = decodeApiKeysFromDisk(asKeyMap(raw.apiKeys), safeStorage);
   if (decoded.shouldRewrite) {
+    // Upgrade path: legacy plaintext must keep working this session even when we
+    // cannot re-encrypt. Scrub the file, but seed session memory first.
+    if (!safeStorage.isEncryptionAvailable()) {
+      const nextSession: Record<string, string> = { ...(sessionApiKeys ?? {}) };
+      for (const [provider, value] of Object.entries(decoded.apiKeys)) {
+        if (typeof value === 'string' && value.length > 0) {
+          nextSession[provider] = value;
+        }
+      }
+      sessionApiKeys = Object.keys(nextSession).length > 0 ? nextSession : null;
+    }
     const encoded = encodeApiKeysForDisk(decoded.apiKeys, asKeyMap(raw.apiKeys), safeStorage);
     writeSettingsAtomic({ ...raw, apiKeys: encoded.apiKeys });
   }

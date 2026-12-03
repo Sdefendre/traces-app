@@ -1,8 +1,10 @@
 /**
  * Fail-closed Electron safeStorage behavior:
  * - Never write secrets in plaintext when encryption is unavailable.
- * - Reads of legacy plaintext migrate to encrypted when possible, otherwise ignore/delete.
+ * - Reads of legacy plaintext migrate to encrypted when possible; when not,
+ *   return the value for session use then scrub the file.
  * - Encryption-unavailable writes refuse to persist (session-only).
+ * - Empty incoming keys delete stored secrets when encryption works.
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -146,24 +148,35 @@ function asJson(value: unknown): string {
 
 {
   const storage = createStorage(false);
-  const ignored = decryptSecret(SECRET, storage);
-  assert.equal(ignored.value, null, 'legacy plaintext is not returned when it cannot be re-encrypted');
-  assert.equal(ignored.wasLegacyPlaintext, true);
-  assert.equal(ignored.shouldRewrite, true, 'caller must delete the plaintext from disk');
+  const legacy = decryptSecret(SECRET, storage);
+  assert.equal(
+    legacy.value,
+    SECRET,
+    'legacy plaintext stays available for this session when it cannot be re-encrypted',
+  );
+  assert.equal(legacy.wasLegacyPlaintext, true);
+  assert.equal(legacy.shouldRewrite, true, 'caller must scrub the plaintext from disk');
 
   const decoded = decodeApiKeysFromDisk(
     { openai: SECRET, anthropic: `${SECRET_ENC_PREFIX}keepme` },
     storage,
   );
-  assert.equal(decoded.apiKeys.openai, '', 'plaintext secret is dropped from the read result');
+  assert.equal(decoded.apiKeys.openai, SECRET, 'session can keep using the legacy key');
   assert.equal(decoded.apiKeys.anthropic, '', 'encrypted values stay unread while the keyring is down');
   assert.equal(decoded.shouldRewrite, true);
-  assert.equal(asJson(decoded.apiKeys).includes(SECRET), false);
+
+  // Simulate the upgrade path: seed session memory, then scrub the file.
+  const sessionApiKeys: Record<string, string> = {};
+  for (const [provider, value] of Object.entries(decoded.apiKeys)) {
+    if (typeof value === 'string' && value.length > 0) sessionApiKeys[provider] = value;
+  }
+  assert.equal(sessionApiKeys.openai, SECRET);
 
   const scrubbed = encodeApiKeysForDisk(decoded.apiKeys, { openai: SECRET, anthropic: `${SECRET_ENC_PREFIX}keepme` }, storage);
-  assert.equal(scrubbed.apiKeys.openai, '', 'legacy plaintext is deleted rather than kept');
+  assert.equal(scrubbed.apiKeys.openai, '', 'legacy plaintext is deleted from disk');
   assert.equal(scrubbed.apiKeys.anthropic, `${SECRET_ENC_PREFIX}keepme`);
   assert.equal(asJson(scrubbed.apiKeys).includes(SECRET), false);
+  assert.equal(sessionApiKeys.openai, SECRET, 'session still holds the key after scrubbing');
 }
 
 {
@@ -209,7 +222,8 @@ function asJson(value: unknown): string {
   );
 }
 
-// Settings save with empty keys (renderer could not decrypt) must keep ciphertext.
+// Settings save with empty keys (renderer could not decrypt) must keep ciphertext
+// only while encryption is unavailable.
 {
   const storage = createStorage(false);
   const existing = { openai: `${SECRET_ENC_PREFIX}keepme`, anthropic: SECRET };
@@ -220,7 +234,29 @@ function asJson(value: unknown): string {
 }
 
 // ---------------------------------------------------------------------------
-// 5. Status + metadata stripping so the warning never lands in settings.json
+// 5. Clearing an API key must delete it when encryption is available
+// ---------------------------------------------------------------------------
+{
+  const storage = createStorage(true);
+  const existingCipher = encryptSecret(SECRET, storage);
+  const cleared = encodeApiKeysForDisk(
+    { openai: '', anthropic: OTHER_SECRET },
+    { openai: existingCipher, anthropic: `${SECRET_ENC_PREFIX}stale`, ignored: `${SECRET_ENC_PREFIX}orphan` },
+    storage,
+  );
+  assert.equal(cleared.apiKeys.openai, '', 'empty incoming deletes the stored key when the keyring works');
+  assert.ok(String(cleared.apiKeys.anthropic).startsWith(SECRET_ENC_PREFIX));
+  assert.equal(
+    'ignored' in cleared.apiKeys,
+    false,
+    'omitted providers are not restored from ciphertext when encryption works',
+  );
+  assert.equal(asJson(cleared.apiKeys).includes(SECRET), false);
+  assert.equal(asJson(cleared.apiKeys).includes(OTHER_SECRET), false);
+}
+
+// ---------------------------------------------------------------------------
+// 6. Status + metadata stripping so the warning never lands in settings.json
 // ---------------------------------------------------------------------------
 {
   const unavailable = getSecretStorageStatus(createStorage(false));
@@ -241,12 +277,16 @@ function asJson(value: unknown): string {
 }
 
 // ---------------------------------------------------------------------------
-// 6. Call-site regression: main process must not fall back to plaintext
+// 7. Call-site regression: main process must not fall back to plaintext
 // ---------------------------------------------------------------------------
 {
   const root = path.resolve(__dirname, '../../..');
   const handlers = readFileSync(path.join(root, 'main/ipc/handlers.ts'), 'utf8');
   const chatgptAuth = readFileSync(path.join(root, 'main/ipc/chatgpt-auth.ts'), 'utf8');
+  const settingsPanel = readFileSync(
+    path.join(root, 'src/components/settings/SettingsPanel.tsx'),
+    'utf8',
+  );
 
   const plaintextFallback =
     /isEncryptionAvailable\(\)\) \{\s*return (data|value);/;
@@ -266,10 +306,29 @@ function asJson(value: unknown): string {
     'handlers.ts uses the shared fail-closed secret helpers',
   );
   assert.ok(
+    handlers.includes('sessionApiKeys') &&
+      handlers.includes('Upgrade path: legacy plaintext must keep working this session'),
+    'handlers.ts seeds sessionApiKeys before scrubbing legacy plaintext',
+  );
+  assert.ok(
     chatgptAuth.includes('encryptSecret') &&
       chatgptAuth.includes('decryptSecret') &&
-      chatgptAuth.includes('diskSecretWhileEncryptionUnavailable'),
-    'chatgpt-auth.ts uses the shared fail-closed secret helpers',
+      chatgptAuth.includes('diskSecretWhileEncryptionUnavailable') &&
+      chatgptAuth.includes('rememberSessionTokens'),
+    'chatgpt-auth.ts uses the shared fail-closed secret helpers and session token memory',
+  );
+
+  // Sign-in with a storage warning must still run the success / planUsage path.
+  assert.equal(
+    /if \(res\.warning\) \{\s*setChatgptNotice\(\{\s*tone: 'error'/.test(settingsPanel),
+    false,
+    'SettingsPanel must not treat a storage warning as a failed ChatGPT sign-in',
+  );
+  assert.ok(
+    settingsPanel.includes('res.status.planUsageEnabled') &&
+      settingsPanel.includes("tone: 'warning'") &&
+      settingsPanel.includes('res.warning'),
+    'SettingsPanel keeps the success path and shows the warning as a notice',
   );
 }
 
