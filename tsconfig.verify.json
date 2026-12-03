@@ -59,6 +59,8 @@
     "scripts/verify-vault-watcher.ts",
     "scripts/verify-chat-settings.ts",
     "scripts/verify-sidebar-editor.ts",
-    "scripts/verify-chatgpt-auth.ts"
+    "scripts/verify-chatgpt-auth.ts",
+    "scripts/verify-secret-storage.ts",
+    "main/ipc/secret-storage.ts"
   ]
 }

@@ -318,6 +318,7 @@ export function SettingsPanel() {
   const editorLightMode = useUIStore((s) => s.editorLightMode);
   const toggleEditorTheme = useUIStore((s) => s.toggleEditorTheme);
   const settings = useSettingsStore((s) => s.settings);
+  const secretStorageWarning = useSettingsStore((s) => s.secretStorageWarning);
   const loadSettings = useSettingsStore((s) => s.loadSettings);
   const updateSettings = useSettingsStore((s) => s.updateSettings);
   const setApiKey = useSettingsStore((s) => s.setApiKey);
@@ -422,7 +423,9 @@ export function SettingsPanel() {
               ? await electronAPI.listChatGptModels()
               : [];
         setChatgptModels(models);
-        if (res.status.planUsageEnabled) {
+        if (res.warning) {
+          setChatgptNotice({ tone: 'error', text: res.warning });
+        } else if (res.status.planUsageEnabled) {
           const currentSettings = useSettingsStore.getState().settings;
           if (!hasConfiguredApiKeys(currentSettings)) {
             updateSettings({
@@ -688,6 +691,15 @@ export function SettingsPanel() {
             {/* ============ AI & Models ============ */}
             {activeSection === 'ai' && (
               <>
+                {secretStorageWarning && (
+                  <p
+                    role="alert"
+                    className="text-sm text-amber-200 bg-amber-500/10 border border-amber-500/25 rounded-xl px-4 py-3"
+                  >
+                    {secretStorageWarning}
+                  </p>
+                )}
+
                 {/* ChatGPT (Sign in with ChatGPT) */}
                 <div>
                   <SectionHeader>ChatGPT</SectionHeader>
@@ -889,7 +901,7 @@ export function SettingsPanel() {
                 <div>
                   <div className="flex items-center gap-3 mb-4">
                     <SectionHeader>API Keys</SectionHeader>
-                    {apiKeysSavedAt != null && (
+                    {apiKeysSavedAt != null && !secretStorageWarning && (
                       <span role="status" className="text-xs text-emerald-400 font-medium">Saved</span>
                     )}
                   </div>

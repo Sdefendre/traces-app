@@ -154,7 +154,7 @@ API-key providers still work the same way as before.
 
 ### API keys
 
-In the desktop app, enter API keys in **Settings > AI & Models**. Keys are encrypted at rest with the OS keychain (Electron `safeStorage`) inside `settings.json`.
+In the desktop app, enter API keys in **Settings > AI & Models**. Keys are encrypted at rest with the OS keychain (Electron `safeStorage`) inside `settings.json`. If OS encryption is unavailable (common on Linux without a keyring), keys and ChatGPT tokens stay in memory for the session and are not written to disk.
 
 If you run the Next.js dev API routes outside Electron, you can alternatively put keys in a `.env.local` file in the project root:
 

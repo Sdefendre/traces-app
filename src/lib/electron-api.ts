@@ -33,6 +33,11 @@ export interface ChatResult {
   toolCalls: { name: string; args: Record<string, string>; result: string }[];
 }
 
+export interface SaveSettingsResult {
+  secretsPersisted: boolean;
+  warning: string | null;
+}
+
 export interface ElectronAPI {
   getVaultPath: () => Promise<string>;
   listFiles: () => Promise<string[]>;
@@ -45,7 +50,7 @@ export interface ElectronAPI {
   getGraphData: () => Promise<GraphData>;
   openFolder: () => Promise<string | null>;
   loadSettings: () => Promise<Record<string, unknown>>;
-  saveSettings: (data: Record<string, unknown>) => Promise<void>;
+  saveSettings: (data: Record<string, unknown>) => Promise<SaveSettingsResult>;
   chat: (opts: ChatRequest) => Promise<ChatResult>;
   getByoAgentStatuses: () => Promise<ByoAgentStatus[]>;
   startByoAgentLogin: (id: ByoAgentId) => Promise<{ started: boolean; detail: string }>;
@@ -137,9 +142,9 @@ export const electronAPI = {
     return api.loadSettings();
   },
 
-  async saveSettings(data: Record<string, unknown>): Promise<void> {
+  async saveSettings(data: Record<string, unknown>): Promise<SaveSettingsResult> {
     const api = getAPI();
-    if (!api) return;
+    if (!api) return { secretsPersisted: false, warning: null };
     return api.saveSettings(data);
   },
 

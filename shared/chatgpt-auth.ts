@@ -48,6 +48,8 @@ export interface ChatGptAuthStatus {
   activeAccount: ChatGptAccountSummary | null;
   accounts: ChatGptAccountSummary[];
   detail?: string;
+  /** Set when secrets cannot be written to disk (no OS keyring). */
+  warning?: string;
 }
 
 export interface ChatGptSignInOptions {
@@ -61,6 +63,7 @@ export interface ChatGptSignInResult {
   models?: ChatGptModelInfo[];
   error?: string;
   errorCode?: string;
+  warning?: string;
 }
 
 export interface ChatGptSignOutResult {

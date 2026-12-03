@@ -29,11 +29,20 @@ import {
   type IdTokenClaimsExpectation,
   type VerifiedIdTokenClaims,
 } from '../../shared/chatgpt-auth';
+import {
+  decryptSecret,
+  diskSecretWhileEncryptionUnavailable,
+  encryptSecret,
+  getSecretStorageStatus,
+  type SafeStorageLike,
+} from './secret-storage';
 
-const ENC_PREFIX = 'enc:v1:';
 const SIGN_IN_TIMEOUT_MS = 3 * 60 * 1000;
 const REFRESH_LEEWAY_MS = 90 * 1000;
 const JWKS_CACHE_TTL_MS = 15 * 60 * 1000;
+
+/** Client IDs whose tokens must be wiped from disk even if ciphertext is present. */
+const forceClearSecretClientIds = new Set<string>();
 
 function getElectron(): typeof Electron {
   // Lazy require so pure helpers (e.g. JWKS verification) can be unit-tested in Node without Electron.
@@ -207,28 +216,73 @@ function getAuthStorePath(): string {
   return path.join(app.getPath('userData'), 'chatgpt-auth.json');
 }
 
-function encryptSecret(value: string | null): string | null {
-  if (!value) return null;
-  if (value.startsWith(ENC_PREFIX)) return value;
-  const { safeStorage } = getElectron();
-  if (!safeStorage.isEncryptionAvailable()) {
-    return value;
-  }
-  return ENC_PREFIX + safeStorage.encryptString(value).toString('base64');
+interface SessionTokens {
+  idToken: string | null;
+  accessToken: string | null;
+  refreshToken: string | null;
 }
 
-function decryptSecret(value: unknown): string | null {
-  if (typeof value !== 'string' || !value) return null;
-  if (!value.startsWith(ENC_PREFIX)) return value;
-  const { safeStorage } = getElectron();
-  if (!safeStorage.isEncryptionAvailable()) {
-    return null;
+// Tokens kept only in RAM when the OS keyring cannot encrypt them.
+const sessionTokensByClientId: Record<string, SessionTokens> = {};
+
+function getSafeStorage(): SafeStorageLike {
+  return getElectron().safeStorage;
+}
+
+function persistSecret(value: string | null): string | null {
+  if (!value) return null;
+  return encryptSecret(value, getSafeStorage());
+}
+
+function readPersistedSecret(value: unknown): { value: string | null; shouldRewrite: boolean } {
+  const result = decryptSecret(value, getSafeStorage());
+  return { value: result.value, shouldRewrite: result.shouldRewrite };
+}
+
+function rememberSessionTokens(state: StoredChatGptAuthState): void {
+  for (const [clientId, acct] of Object.entries(state.accounts)) {
+    if (acct.idToken || acct.accessToken || acct.refreshToken) {
+      sessionTokensByClientId[clientId] = {
+        idToken: acct.idToken,
+        accessToken: acct.accessToken,
+        refreshToken: acct.refreshToken,
+      };
+    }
   }
+}
+
+function applySessionTokens(accounts: Record<string, StoredChatGptAccount>): void {
+  for (const [clientId, tokens] of Object.entries(sessionTokensByClientId)) {
+    const account = accounts[clientId];
+    if (!account) continue;
+    accounts[clientId] = {
+      ...account,
+      idToken: tokens.idToken,
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
+    };
+  }
+}
+
+function clearSessionTokens(clientId: string): void {
+  delete sessionTokensByClientId[clientId];
+}
+
+function readExistingDiskAccounts(): Record<string, StoredChatGptAccount> {
   try {
-    const buf = Buffer.from(value.slice(ENC_PREFIX.length), 'base64');
-    return safeStorage.decryptString(buf);
+    const raw = fs.readFileSync(getAuthStorePath(), 'utf-8');
+    const parsed = JSON.parse(raw) as Partial<StoredChatGptAuthState>;
+    if (!parsed.accounts || typeof parsed.accounts !== 'object' || Array.isArray(parsed.accounts)) {
+      return {};
+    }
+    const accounts: Record<string, StoredChatGptAccount> = {};
+    for (const [clientId, acct] of Object.entries(parsed.accounts)) {
+      if (!acct || typeof acct !== 'object') continue;
+      accounts[clientId] = acct as StoredChatGptAccount;
+    }
+    return accounts;
   } catch {
-    return null;
+    return {};
   }
 }
 
@@ -252,6 +306,7 @@ function loadState(persistHostIdIfMissing = false): StoredChatGptAuthState {
         : `urn:uuid:${crypto.randomUUID()}`;
 
     const accounts: Record<string, StoredChatGptAccount> = {};
+    let shouldRewrite = false;
     if (parsed.accounts && typeof parsed.accounts === 'object' && !Array.isArray(parsed.accounts)) {
       for (const [key, rawAcct] of Object.entries(parsed.accounts)) {
         if (!rawAcct || typeof rawAcct !== 'object') continue;
@@ -259,14 +314,20 @@ function loadState(persistHostIdIfMissing = false): StoredChatGptAuthState {
         const clientId =
           typeof a.clientId === 'string' && a.clientId.trim() ? a.clientId.trim() : key;
         if (!clientId) continue;
+        const idToken = readPersistedSecret(a.idToken);
+        const accessToken = readPersistedSecret(a.accessToken);
+        const refreshToken = readPersistedSecret(a.refreshToken);
+        if (idToken.shouldRewrite || accessToken.shouldRewrite || refreshToken.shouldRewrite) {
+          shouldRewrite = true;
+        }
         accounts[clientId] = {
           clientId,
           email: typeof a.email === 'string' && a.email.trim() ? a.email.trim() : null,
           name: typeof a.name === 'string' && a.name.trim() ? a.name.trim() : null,
           subject: typeof a.subject === 'string' ? a.subject : '',
-          idToken: decryptSecret(a.idToken),
-          accessToken: decryptSecret(a.accessToken),
-          refreshToken: decryptSecret(a.refreshToken),
+          idToken: idToken.value,
+          accessToken: accessToken.value,
+          refreshToken: refreshToken.value,
           tokenType: typeof a.tokenType === 'string' ? a.tokenType : null,
           expiresAt: typeof a.expiresAt === 'number' && Number.isFinite(a.expiresAt) ? a.expiresAt : null,
           scopes: parseScopes(a.scopes as string[] | string | undefined),
@@ -280,6 +341,8 @@ function loadState(persistHostIdIfMissing = false): StoredChatGptAuthState {
         ? parsed.activeClientId
         : null;
 
+    applySessionTokens(accounts);
+
     const state: StoredChatGptAuthState = {
       version: 1,
       extAgentHostId,
@@ -287,7 +350,7 @@ function loadState(persistHostIdIfMissing = false): StoredChatGptAuthState {
       accounts,
     };
 
-    if (persistHostIdIfMissing && !parsed.extAgentHostId) {
+    if (shouldRewrite || (persistHostIdIfMissing && !parsed.extAgentHostId)) {
       saveStateAtomic(state);
     }
     return state;
@@ -304,14 +367,41 @@ function saveStateAtomic(state: StoredChatGptAuthState): void {
   const storePath = getAuthStorePath();
   fs.mkdirSync(path.dirname(storePath), { recursive: true });
 
+  const storage = getSafeStorage();
   const encryptedAccounts: Record<string, StoredChatGptAccount> = {};
-  for (const [clientId, acct] of Object.entries(state.accounts)) {
-    encryptedAccounts[clientId] = {
-      ...acct,
-      idToken: encryptSecret(acct.idToken),
-      accessToken: encryptSecret(acct.accessToken),
-      refreshToken: encryptSecret(acct.refreshToken),
-    };
+  if (!storage.isEncryptionAvailable()) {
+    rememberSessionTokens(state);
+    const existingDiskAccounts = readExistingDiskAccounts();
+    for (const [clientId, acct] of Object.entries(state.accounts)) {
+      const prev = existingDiskAccounts[clientId];
+      const forceClear = forceClearSecretClientIds.has(clientId);
+      encryptedAccounts[clientId] = {
+        ...acct,
+        idToken: diskSecretWhileEncryptionUnavailable(acct.idToken, prev?.idToken, forceClear),
+        accessToken: diskSecretWhileEncryptionUnavailable(
+          acct.accessToken,
+          prev?.accessToken,
+          forceClear,
+        ),
+        refreshToken: diskSecretWhileEncryptionUnavailable(
+          acct.refreshToken,
+          prev?.refreshToken,
+          forceClear,
+        ),
+      };
+    }
+  } else {
+    for (const clientId of Object.keys(sessionTokensByClientId)) {
+      delete sessionTokensByClientId[clientId];
+    }
+    for (const [clientId, acct] of Object.entries(state.accounts)) {
+      encryptedAccounts[clientId] = {
+        ...acct,
+        idToken: persistSecret(acct.idToken),
+        accessToken: persistSecret(acct.accessToken),
+        refreshToken: persistSecret(acct.refreshToken),
+      };
+    }
   }
 
   const payload: StoredChatGptAuthState = {
@@ -327,6 +417,7 @@ function saveStateAtomic(state: StoredChatGptAuthState): void {
     mode: 0o600,
   });
   fs.renameSync(tmpPath, storePath);
+  forceClearSecretClientIds.clear();
 }
 
 // ---------------------------------------------------------------------------
@@ -354,6 +445,7 @@ function buildAuthStatus(state: StoredChatGptAuthState, detail?: string): ChatGp
       ? toAccountSummary(state.accounts[state.activeClientId])
       : null;
 
+  const secretStatus = getSecretStorageStatus(getSafeStorage());
   return {
     signedIn: Boolean(activeAccount?.signedIn),
     planUsageEnabled: Boolean(activeAccount?.planUsageEnabled),
@@ -361,6 +453,7 @@ function buildAuthStatus(state: StoredChatGptAuthState, detail?: string): ChatGp
     activeAccount,
     accounts,
     ...(detail ? { detail } : {}),
+    ...(secretStatus.warning ? { warning: secretStatus.warning } : {}),
   };
 }
 
@@ -659,7 +752,12 @@ export async function signInWithChatGpt(
           }
         }
 
-        finish({ ok: true, status, ...(models ? { models } : {}) });
+        finish({
+          ok: true,
+          status,
+          ...(models ? { models } : {}),
+          ...(status.warning ? { warning: status.warning } : {}),
+        });
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Sign-in with ChatGPT failed.';
         const errorCode = (err as Error & { code?: string }).code;
@@ -954,6 +1052,9 @@ export async function signOutChatGpt(clientId?: string): Promise<ChatGptSignOutR
     target.refreshToken = null;
     target.idToken = null;
     target.expiresAt = null;
+    clearSessionTokens(targetClientId);
+    // Sign-out must drop ciphertext too, even when the keyring is unavailable.
+    forceClearSecretClientIds.add(targetClientId);
   }
 
   if (latest.activeClientId === targetClientId) {
