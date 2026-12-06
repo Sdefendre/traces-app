@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {
+  MAX_ITERATIONS_MESSAGE,
   runAnthropicChat,
   runGoogleChat,
   runOllamaChat,
@@ -7,6 +8,7 @@ import {
   runXAIChat,
   type ChatLoopOptions,
 } from '../shared/chat-providers';
+import { handleChat } from '../main/ipc/chat-handler';
 import { POST } from '../src/app/api/chat/route';
 
 interface SentRequest {
@@ -63,7 +65,6 @@ const options: ChatLoopOptions = {
     assert.deepEqual(args, readArgs);
     return readResult;
   },
-  maxIterationsMessage: 'max reached',
 };
 const apiKey = 'test-key';
 
@@ -132,9 +133,29 @@ async function verifyOpenAI() {
 
   await withFetch(Array.from({ length: 10 }, () => Response.json(openAIToolReply)), async (sent) => {
     const result = await runOpenAIChat({ ...options, apiKey, executeTool });
-    assert.equal(result.message, options.maxIterationsMessage);
+    assert.equal(result.message, MAX_ITERATIONS_MESSAGE);
     assert.equal(sent.length, 10);
     assert.equal(result.toolCalls.length, 20);
+  });
+}
+
+async function verifyIpcIterationLimit() {
+  const toolReply = {
+    choices: [{
+      finish_reason: 'tool_calls',
+      message: {
+        role: 'assistant',
+        tool_calls: [{ id: 'call_1', function: { name: 'unknown_tool', arguments: '{}' } }],
+      },
+    }],
+  };
+  await withFetch(Array.from({ length: 10 }, () => Response.json(toolReply)), async () => {
+    const result = await handleChat({ ...options, provider: 'openai', apiKey });
+    assert.equal(
+      result.message,
+      'Reached maximum tool call iterations. Please try again with a simpler request.',
+    );
+    assert.equal(result.toolCalls.length, 10);
   });
 }
 
@@ -230,6 +251,7 @@ async function verifyGemini() {
 
 async function main() {
   await verifyOpenAI();
+  await verifyIpcIterationLimit();
   await verifyXAI();
   await verifyOllama();
   await verifyAnthropic();

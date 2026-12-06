@@ -33,9 +33,6 @@ interface ChatRequest {
   ollamaEndpoint?: string;
 }
 
-const MAX_ITERATIONS_MESSAGE =
-  'Reached maximum tool call iterations. Please try again with a simpler request.';
-
 // ---------------------------------------------------------------------------
 // File system helpers
 // ---------------------------------------------------------------------------
@@ -178,7 +175,6 @@ async function handleChatRoute(
       model,
       systemPrompt: sysPrompt,
       executeTool: (toolName, args) => executeTool(toolName, args, vaultRoot),
-      maxIterationsMessage: MAX_ITERATIONS_MESSAGE,
     };
 
     if (isByoAgentId(provider)) {

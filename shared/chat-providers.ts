@@ -35,6 +35,8 @@ export const DEFAULT_SYSTEM_PROMPT =
   'Always be helpful and proactive.';
 
 const MAX_ITERATIONS = 10;
+export const MAX_ITERATIONS_MESSAGE =
+  'Reached maximum tool call iterations. Please try again with a simpler request.';
 
 /** Options every provider loop takes. */
 export interface ChatLoopOptions {
@@ -42,8 +44,6 @@ export interface ChatLoopOptions {
   model: string;
   systemPrompt: string;
   executeTool: ExecuteTool;
-  /** Returned when the model is still calling tools after MAX_ITERATIONS turns. */
-  maxIterationsMessage: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -419,7 +419,7 @@ export async function runAnthropicChat(
     return { message: text || 'No response from Claude', toolCalls };
   }
 
-  return { message: opts.maxIterationsMessage, toolCalls };
+  return { message: MAX_ITERATIONS_MESSAGE, toolCalls };
 }
 
 // ---------------------------------------------------------------------------
@@ -484,7 +484,7 @@ async function runOpenAICompatibleChat(
     return { message: choice.message?.content ?? `No response from ${emptyReplyName}`, toolCalls };
   }
 
-  return { message: opts.maxIterationsMessage, toolCalls };
+  return { message: MAX_ITERATIONS_MESSAGE, toolCalls };
 }
 
 export function runOpenAIChat(opts: ChatLoopOptions & { apiKey: string }): Promise<ChatResult> {
@@ -566,7 +566,7 @@ export async function runOllamaChat(
     return { message: data.message?.content ?? 'No response from Ollama', toolCalls };
   }
 
-  return { message: opts.maxIterationsMessage, toolCalls };
+  return { message: MAX_ITERATIONS_MESSAGE, toolCalls };
 }
 
 // ---------------------------------------------------------------------------
@@ -652,5 +652,5 @@ export async function runGoogleChat(
     return { message: text || 'No response from Gemini', toolCalls };
   }
 
-  return { message: opts.maxIterationsMessage, toolCalls };
+  return { message: MAX_ITERATIONS_MESSAGE, toolCalls };
 }

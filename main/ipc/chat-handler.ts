@@ -39,8 +39,6 @@ interface ChatRequest {
   languageModel?: LanguageModel;
 }
 
-const MAX_ITERATIONS_MESSAGE = 'Reached maximum tool call iterations.';
-
 // ---------------------------------------------------------------------------
 // Tool execution — uses file-system.ts functions
 // ---------------------------------------------------------------------------
@@ -120,7 +118,6 @@ export async function handleChat(opts: ChatRequest): Promise<ChatResult> {
     model,
     systemPrompt: sysPrompt,
     executeTool,
-    maxIterationsMessage: MAX_ITERATIONS_MESSAGE,
   };
 
   if (languageModel) {
