@@ -1,122 +1,243 @@
-/**
- * Drives the shared provider chat loop (shared/chat-providers.ts) with a fake
- * fetch and a fake executeTool. Both the Electron IPC handler and the Next
- * route call this loop, so one test covers the tool loop for both paths.
- */
 import assert from 'node:assert/strict';
-import { runOpenAIChat, toolsForOpenAI, type ExecuteTool } from '../shared/chat-providers';
+import {
+  runAnthropicChat,
+  runGoogleChat,
+  runOllamaChat,
+  runOpenAIChat,
+  runXAIChat,
+  type ChatLoopOptions,
+} from '../shared/chat-providers';
+import { POST } from '../src/app/api/chat/route';
 
-interface SentBody {
-  model: string;
-  messages: Array<{ role: string; content?: string | null; tool_call_id?: string }>;
-  tools: unknown;
+interface SentRequest {
+  url: string;
+  method: string | undefined;
+  headers: Headers;
+  body: Record<string, unknown>;
 }
 
-function jsonResponse(body: unknown): Response {
-  return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
-}
-
-function toolCallTurn(): unknown {
-  return {
-    choices: [
-      {
-        finish_reason: 'tool_calls',
-        message: {
-          role: 'assistant',
-          content: null,
-          tool_calls: [
-            { id: 'call_1', function: { name: 'read_file', arguments: '{"path":"note.md"}' } },
-            { id: 'call_2', function: { name: 'delete_file', arguments: 'not json' } },
-          ],
-        },
-      },
-    ],
-  };
-}
-
-async function main() {
+async function withFetch(
+  replies: Response[],
+  verify: (sent: SentRequest[]) => Promise<void>,
+) {
   const realFetch = globalThis.fetch;
-  const sent: Array<{ url: string; auth: string | null; body: SentBody }> = [];
-  const replies: unknown[] = [];
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const headers = new Headers(init?.headers);
-    sent.push({ url: String(input), auth: headers.get('Authorization'), body: JSON.parse(String(init?.body)) });
-    return jsonResponse(replies.shift());
-  }) as typeof fetch;
-
-  const executed: Array<{ name: string; args: Record<string, string> }> = [];
-  const executeTool: ExecuteTool = async (name, args) => {
-    executed.push({ name, args });
-    if (name === 'delete_file') throw new Error('nope');
-    return `contents of ${args.path}`;
+  const sent: SentRequest[] = [];
+  globalThis.fetch = async (input, init) => {
+    const reply = replies[sent.length];
+    assert.ok(reply, `Unexpected fetch to ${input}`);
+    sent.push({
+      url: String(input),
+      method: init?.method,
+      headers: new Headers(init?.headers),
+      body: JSON.parse(String(init?.body)),
+    });
+    return reply;
   };
-
   try {
-    // 1. One tool turn, then a final answer.
-    replies.push(toolCallTurn(), {
-      choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'Done.' } }],
-    });
-    const result = await runOpenAIChat({
-      messages: [
-        { role: 'system', content: 'Extra rules.' },
-        { role: 'user', content: 'Read my note' },
-      ],
-      model: 'gpt-test',
-      apiKey: 'sk-test',
-      systemPrompt: 'Base prompt.',
-      executeTool,
-      maxIterationsMessage: 'max reached',
-    });
-
-    assert.equal(result.message, 'Done.');
-    assert.deepEqual(result.toolCalls, [
-      { name: 'read_file', args: { path: 'note.md' }, result: 'contents of note.md' },
-      { name: 'delete_file', args: {}, result: 'Error: nope' },
-    ]);
-    assert.deepEqual(executed, [
-      { name: 'read_file', args: { path: 'note.md' } },
-      { name: 'delete_file', args: {} },
-    ]);
-
-    assert.equal(sent.length, 2);
-    assert.ok(sent[0].url.includes('api.openai.com') && sent[0].url.endsWith('/v1/chat/completions'));
-    assert.equal(sent[0].auth, 'Bearer sk-test');
-    assert.equal(sent[0].body.model, 'gpt-test');
-    assert.deepEqual(sent[0].body.tools, toolsForOpenAI());
-    assert.deepEqual(sent[0].body.messages[0], { role: 'system', content: 'Extra rules.\n\nBase prompt.' });
-    // Second request carries the assistant tool call and both tool results.
-    const followUp = sent[1].body.messages;
-    assert.deepEqual(
-      followUp.slice(-2).map((m) => [m.role, m.tool_call_id, m.content]),
-      [
-        ['tool', 'call_1', 'contents of note.md'],
-        ['tool', 'call_2', 'Error: nope'],
-      ],
-    );
-
-    // 2. A model that never stops calling tools ends with the caller's message.
-    sent.length = 0;
-    executed.length = 0;
-    for (let i = 0; i < 10; i++) replies.push(toolCallTurn());
-    const capped = await runOpenAIChat({
-      messages: [{ role: 'user', content: 'loop' }],
-      model: 'gpt-test',
-      apiKey: 'sk-test',
-      systemPrompt: 'Base prompt.',
-      executeTool,
-      maxIterationsMessage: 'max reached',
-    });
-    assert.equal(capped.message, 'max reached');
-    assert.equal(sent.length, 10);
-    assert.equal(capped.toolCalls.length, 20);
+    await verify(sent);
+    assert.equal(sent.length, replies.length, 'All upstream replies were used');
   } finally {
     globalThis.fetch = realFetch;
   }
+}
 
+function verifyRequests(sent: SentRequest[], url: URL, count: number) {
+  assert.equal(sent.length, count);
+  for (const { url: actualURL, method, headers } of sent) {
+    assert.equal(actualURL, url.href);
+    assert.equal(method, 'POST');
+    assert.equal(headers.get('Content-Type'), 'application/json');
+  }
+}
+
+const readArgs = { path: 'note.md' };
+const readResult = 'contents of note.md';
+const readCall = { name: 'read_file', args: readArgs, result: readResult };
+const userMessage = { role: 'user', content: 'Read my note' } as const;
+const options: ChatLoopOptions = {
+  messages: [userMessage],
+  model: 'model-test',
+  systemPrompt: 'Base prompt.',
+  executeTool: async (name, args) => {
+    assert.equal(name, 'read_file');
+    assert.deepEqual(args, readArgs);
+    return readResult;
+  },
+  maxIterationsMessage: 'max reached',
+};
+const apiKey = 'test-key';
+
+const assistantToolTurn = {
+  role: 'assistant',
+  content: null,
+  tool_calls: [
+    { id: 'call_1', function: { name: 'read_file', arguments: '{"path":"note.md"}' } },
+    { id: 'call_2', function: { name: 'delete_file', arguments: 'not json' } },
+  ],
+};
+const openAIToolReply = {
+  choices: [{ finish_reason: 'tool_calls', message: assistantToolTurn }],
+};
+const openAITextReply = {
+  choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'Done.' } }],
+};
+const toolRequirements = {
+  list_files: [],
+  read_file: ['path'],
+  write_file: ['path', 'content'],
+  edit_file: ['path', 'old_text', 'new_text'],
+  delete_file: ['path'],
+  search_files: ['query'],
+};
+
+async function verifyOpenAI() {
+  const executeTool: ChatLoopOptions['executeTool'] = async (name, args) => {
+    if (name === 'delete_file') {
+      assert.deepEqual(args, {});
+      throw new Error('nope');
+    }
+    return options.executeTool(name, args);
+  };
+  await withFetch([Response.json(openAIToolReply), Response.json(openAITextReply)], async (sent) => {
+    const result = await runOpenAIChat({
+      ...options,
+      messages: [{ role: 'system', content: 'Extra rules.' }, userMessage],
+      apiKey,
+      executeTool,
+    });
+
+    assert.deepEqual(result, {
+      message: 'Done.',
+      toolCalls: [readCall, { name: 'delete_file', args: {}, result: 'Error: nope' }],
+    });
+    verifyRequests(sent, new URL('/v1/chat/completions', 'https://api.openai.com'), 2);
+    const firstTurn = [{ role: 'system', content: 'Extra rules.\n\nBase prompt.' }, userMessage];
+    assert.deepEqual(sent[0].body.messages, firstTurn);
+    assert.deepEqual(sent[1].body.messages, [
+      ...firstTurn,
+      assistantToolTurn,
+      { role: 'tool', tool_call_id: 'call_1', content: readResult },
+      { role: 'tool', tool_call_id: 'call_2', content: 'Error: nope' },
+    ]);
+    for (const { headers, body } of sent) {
+      assert.equal(headers.get('Authorization'), `Bearer ${apiKey}`);
+      assert.equal(body.model, options.model);
+      assert.ok(Array.isArray(body.tools));
+      assert.deepEqual(
+        body.tools.map(({ type, function: { name, parameters: { required } } }) => [type, name, required]),
+        Object.entries(toolRequirements).map(([name, required]) => ['function', name, required]),
+      );
+    }
+  });
+
+  await withFetch(Array.from({ length: 10 }, () => Response.json(openAIToolReply)), async (sent) => {
+    const result = await runOpenAIChat({ ...options, apiKey, executeTool });
+    assert.equal(result.message, options.maxIterationsMessage);
+    assert.equal(sent.length, 10);
+    assert.equal(result.toolCalls.length, 20);
+  });
+}
+
+async function verifyXAI() {
+  const url = new URL('/v1/chat/completions', 'https://api.x.ai');
+  // Call the actual route with no body key to exercise dispatch and the environment fallback.
+  const previous = process.env.XAI_API_KEY;
+  process.env.XAI_API_KEY = apiKey;
+  try {
+    await withFetch([Response.json(openAITextReply)], async (sent) => {
+      const response = await POST(new Request('http://localhost/api/chat', {
+        method: 'POST',
+        body: JSON.stringify({ provider: 'xai', model: options.model, messages: options.messages }),
+      }));
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { message: 'Done.', toolCalls: [] });
+      verifyRequests(sent, url, 1);
+      assert.equal(sent[0].headers.get('Authorization'), `Bearer ${apiKey}`);
+    });
+  } finally {
+    if (previous === undefined) delete process.env.XAI_API_KEY;
+    else process.env.XAI_API_KEY = previous;
+  }
+
+  await withFetch([Response.json({ error: 'Bad request' }, { status: 400 })], async (sent) => {
+    await assert.rejects(runXAIChat({ ...options, apiKey }), {
+      message: 'xAI request failed (400). Bad request.',
+    });
+    verifyRequests(sent, url, 1);
+  });
+}
+
+async function verifyOllama() {
+  const base = 'http://localhost:11434';
+  await withFetch([
+    Response.json({ error: 'model does not support tools' }, { status: 400 }),
+    Response.json({ message: { role: 'assistant', content: 'Retried.' } }),
+  ], async (sent) => {
+    assert.deepEqual(await runOllamaChat({ ...options, endpoint: base }), {
+      message: 'Retried.', toolCalls: [],
+    });
+    verifyRequests(sent, new URL('/api/chat', base), 2);
+    const { tools, ...firstBody } = sent[0].body;
+    assert.ok(Array.isArray(tools) && tools.length > 0);
+    assert.equal(firstBody.stream, false);
+    assert.deepEqual(sent[1].body, firstBody);
+  });
+}
+
+async function verifyAnthropic() {
+  const blocks = [
+    { type: 'text', text: 'Reading.' },
+    { type: 'tool_use', id: 'toolu_1', name: 'read_file', input: readArgs },
+  ];
+  await withFetch([
+    Response.json({ stop_reason: 'tool_use', content: blocks }),
+    Response.json({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'Done.' }] }),
+  ], async (sent) => {
+    assert.deepEqual(await runAnthropicChat({ ...options, apiKey }), {
+      message: 'Done.', toolCalls: [readCall],
+    });
+    verifyRequests(sent, new URL('/v1/messages', 'https://api.anthropic.com'), 2);
+    assert.equal(sent[0].headers.get('x-api-key'), apiKey);
+    assert.deepEqual(sent[0].body.messages, [userMessage]);
+    assert.deepEqual(sent[1].body.messages, [
+      userMessage,
+      { role: 'assistant', content: blocks },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: readResult }] },
+    ]);
+  });
+}
+
+async function verifyGemini() {
+  const parts = [{ functionCall: { name: 'read_file', args: readArgs } }];
+  await withFetch([
+    Response.json({ candidates: [{ content: { parts } }] }),
+    Response.json({ candidates: [{ content: { parts: [{ thought: true, text: 'Private.' }, { text: 'Done.' }] } }] }),
+  ], async (sent) => {
+    assert.deepEqual(await runGoogleChat({ ...options, apiKey }), {
+      message: 'Done.', toolCalls: [readCall],
+    });
+    verifyRequests(sent, new URL(`/v1beta/models/${options.model}:generateContent`, 'https://generativelanguage.googleapis.com'), 2);
+    assert.equal(sent[0].headers.get('x-goog-api-key'), apiKey);
+    const firstTurn = [{ role: 'user', parts: [{ text: userMessage.content }] }];
+    assert.deepEqual(sent[0].body.contents, firstTurn);
+    assert.deepEqual(sent[1].body.contents, [
+      ...firstTurn,
+      { role: 'model', parts },
+      { role: 'user', parts: [{ functionResponse: { name: 'read_file', response: { result: readResult } } }] },
+    ]);
+  });
+}
+
+async function main() {
+  await verifyOpenAI();
+  await verifyXAI();
+  await verifyOllama();
+  await verifyAnthropic();
+  await verifyGemini();
   console.log('chat-providers verification passed');
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
 });
