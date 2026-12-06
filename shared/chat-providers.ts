@@ -5,9 +5,9 @@
  * Used by both the Electron IPC handler (main/ipc/chat-handler.ts) and the
  * Next dev API route (src/app/api/chat/route.ts). Each entry point injects
  * its own `executeTool`, which is the only real difference between them.
- * Do not copy these loops into an entry point; the `no-restricted-syntax`
- * rule in eslint.config.mjs fails the build if a provider endpoint or a
- * `toolsFor*` builder shows up anywhere else.
+ * Do not copy these loops into an entry point; the `chat-providers/shared-loop`
+ * ESLint rule checks common provider endpoint spellings and the names of
+ * the shared tool builders outside this module.
  */
 import { formatUpstreamError } from './api-errors';
 import type { StreamChatMessage, StreamChatResult, StreamChatToolCall } from './ai-chat';
