@@ -34,7 +34,7 @@
     "verify:chatgpt-auth": "tsc -p tsconfig.verify.json && node scripts/.verify-out/scripts/verify-chatgpt-auth.js",
     "test": "tsc -p tsconfig.verify.json && node scripts/run-tests.mjs",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.electron.json",
-    "lint": "eslint .",
+    "lint": "node scripts/check-ts-nocheck.mjs && eslint .",
     "verify:byo-runtime": "pnpm build:electron && node scripts/verify-byo-runtime.mjs",
     "verify:all": "bash scripts/run-verification.sh",
     "build": "pnpm build:next && pnpm build:electron",
