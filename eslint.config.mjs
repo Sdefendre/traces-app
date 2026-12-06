@@ -22,11 +22,10 @@ const config = [
   ...compat.extends('next/core-web-vitals', 'next/typescript'),
   {
     rules: {
-      // Several react-three-fiber components opt out of type checking because R3F's JSX
-      // intrinsics are not typed for React 19. Require an explanation on each one.
+      // scripts/check-ts-nocheck.mjs checks whole-file directives independently of ESLint.
       '@typescript-eslint/ban-ts-comment': [
         'error',
-        { 'ts-nocheck': 'allow-with-description', 'ts-ignore': 'allow-with-description' },
+        { 'ts-nocheck': false, 'ts-ignore': 'allow-with-description' },
       ],
     },
   },
