@@ -6,7 +6,6 @@ import { isByoAgentId } from '../../../../shared/byo-agents';
 import { replaceAllLiteral } from '../../../../shared/replace-text';
 import { realpathInsideRoot } from '../../../../shared/vault-guard';
 import { streamChatWithModel } from '../../../../shared/ai-chat';
-import { normalizeOllamaEndpoint } from '../../../../shared/ollama';
 import {
   DEFAULT_SYSTEM_PROMPT,
   runAnthropicChat,
@@ -189,10 +188,7 @@ async function handleChatRoute(
 
     // ----- Ollama (no key needed) -----
     if (provider === 'ollama') {
-      const result = await runOllamaChat({
-        ...loop,
-        endpoint: normalizeOllamaEndpoint(ollamaEndpoint || process.env.OLLAMA_ENDPOINT),
-      });
+      const result = await runOllamaChat({ ...loop, endpoint: ollamaEndpoint });
       return NextResponse.json(result);
     }
 

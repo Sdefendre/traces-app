@@ -8,7 +8,6 @@ import { replaceAllLiteral } from '../../shared/replace-text';
 import { isByoAgentId } from '../../shared/byo-agents';
 import { handleByoChat } from './byo-agents';
 import { streamChatWithModel } from '../../shared/ai-chat';
-import { normalizeOllamaEndpoint } from '../../shared/ollama';
 import {
   DEFAULT_SYSTEM_PROMPT,
   runAnthropicChat,
@@ -137,7 +136,7 @@ export async function handleChat(opts: ChatRequest): Promise<ChatResult> {
   }
 
   if (provider === 'ollama') {
-    return runOllamaChat({ ...loop, endpoint: normalizeOllamaEndpoint(ollamaEndpoint) });
+    return runOllamaChat({ ...loop, endpoint: ollamaEndpoint });
   }
 
   if (provider === 'openai') {

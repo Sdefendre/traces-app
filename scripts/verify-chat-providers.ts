@@ -205,6 +205,60 @@ async function verifyOllama() {
   });
 }
 
+async function verifyOllamaEndpointPrecedence() {
+  const previous = process.env.OLLAMA_ENDPOINT;
+  const request = { messages: options.messages, model: options.model, provider: 'ollama' } as const;
+  const cases = [
+    {
+      name: 'configured endpoint wins over environment',
+      configured: ' https://configured.example.test/ollama/// ',
+      env: 'https://env.example.test',
+      expected: 'https://configured.example.test/ollama/api/chat',
+    },
+    {
+      name: 'environment wins over default',
+      configured: undefined,
+      env: ' https://env.example.test/ollama/// ',
+      expected: 'https://env.example.test/ollama/api/chat',
+    },
+    {
+      name: 'blank configuration uses environment',
+      configured: '   ',
+      env: 'https://env.example.test/',
+      expected: 'https://env.example.test/api/chat',
+    },
+    {
+      name: 'unset environment uses localhost default',
+      configured: undefined,
+      env: undefined,
+      expected: 'http://localhost:11434/api/chat',
+    },
+  ];
+
+  try {
+    for (const { name, configured, env, expected } of cases) {
+      if (env === undefined) delete process.env.OLLAMA_ENDPOINT;
+      else process.env.OLLAMA_ENDPOINT = env;
+
+      const body = { ...request, ollamaEndpoint: configured };
+      const reply = { message: { role: 'assistant', content: 'Pong.' } };
+      await withFetch([Response.json(reply), Response.json(reply)], async (sent) => {
+        assert.equal((await handleChat(body)).message, 'Pong.');
+        const response = await POST(new Request('http://localhost/api/chat', {
+          method: 'POST',
+          body: JSON.stringify(body),
+        }));
+        assert.equal(response.status, 200);
+        assert.equal((await response.json()).message, 'Pong.');
+        assert.deepEqual(sent.map(({ url }) => url), [expected, expected], name);
+      });
+    }
+  } finally {
+    if (previous === undefined) delete process.env.OLLAMA_ENDPOINT;
+    else process.env.OLLAMA_ENDPOINT = previous;
+  }
+}
+
 async function verifyAnthropic() {
   const blocks = [
     { type: 'text', text: 'Reading.' },
@@ -254,6 +308,7 @@ async function main() {
   await verifyIpcIterationLimit();
   await verifyXAI();
   await verifyOllama();
+  await verifyOllamaEndpointPrecedence();
   await verifyAnthropic();
   await verifyGemini();
   console.log('chat-providers verification passed');

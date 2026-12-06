@@ -10,6 +10,7 @@
  * the shared tool builders outside this module.
  */
 import { formatUpstreamError } from './api-errors';
+import { normalizeOllamaEndpoint } from './ollama';
 import type { StreamChatMessage, StreamChatResult, StreamChatToolCall } from './ai-chat';
 
 export type ChatProvider =
@@ -500,9 +501,10 @@ export function runXAIChat(opts: ChatLoopOptions & { apiKey: string }): Promise<
 // ---------------------------------------------------------------------------
 
 export async function runOllamaChat(
-  opts: ChatLoopOptions & { /** Already normalized with normalizeOllamaEndpoint. */ endpoint: string },
+  opts: ChatLoopOptions & { endpoint?: string },
 ): Promise<ChatResult> {
-  const { messages, model, endpoint, systemPrompt, executeTool } = opts;
+  const { messages, model, systemPrompt, executeTool } = opts;
+  const endpoint = normalizeOllamaEndpoint(opts.endpoint?.trim() || process.env.OLLAMA_ENDPOINT);
   const tools = toolsForOpenAI();
   const toolCalls: ToolCallRecord[] = [];
 
