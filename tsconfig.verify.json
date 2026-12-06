@@ -59,6 +59,7 @@
     "scripts/verify-ai-stream.ts",
     "scripts/verify-vault-watcher.ts",
     "scripts/verify-chat-settings.ts",
+    "scripts/verify-chat-providers.ts",
     "scripts/verify-sidebar-editor.ts",
     "scripts/verify-chatgpt-auth.ts",
     "scripts/verify-secret-storage.ts",
