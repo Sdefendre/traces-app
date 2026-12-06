@@ -40,6 +40,7 @@
     "shared/api-errors.ts",
     "shared/chatgpt-auth.ts",
     "shared/ai-chat.ts",
+    "shared/chat-providers.ts",
     "shared/ollama.ts",
     "shared/replace-text.ts",
     "shared/vault-guard.ts",
