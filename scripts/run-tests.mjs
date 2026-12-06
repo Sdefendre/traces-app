@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const tests = [
+  'scripts/verify-ts-nocheck.mjs',
+  'scripts/verify-shooting-star.mjs',
   'scripts/.verify-out/scripts/verify-editor-store.js',
   'scripts/.verify-out/scripts/verify-byo-agents.js',
   'scripts/.verify-out/scripts/verify-particle-layout.js',
