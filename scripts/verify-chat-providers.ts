@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { mock } from 'node:test';
 import {
   MAX_ITERATIONS_MESSAGE,
   runAnthropicChat,
@@ -7,8 +11,10 @@ import {
   runOpenAIChat,
   runXAIChat,
   type ChatLoopOptions,
+  type ToolCallRecord,
 } from '../shared/chat-providers';
 import { handleChat } from '../main/ipc/chat-handler';
+import { getVaultRoot, setVaultRoot } from '../main/ipc/file-system';
 import { POST } from '../src/app/api/chat/route';
 
 interface SentRequest {
@@ -231,7 +237,7 @@ async function verifyOllamaEndpointPrecedence() {
       name: 'unset environment uses localhost default',
       configured: undefined,
       env: undefined,
-      expected: 'http://localhost:11434/api/chat',
+      expected: new URL('/api/chat', 'http://localhost:11434').href,
     },
   ];
 
@@ -303,6 +309,127 @@ async function verifyGemini() {
   });
 }
 
+function toolReply(calls: Array<Pick<ToolCallRecord, 'name' | 'args'>>) {
+  return Response.json({
+    choices: [{
+      finish_reason: 'tool_calls',
+      message: {
+        role: 'assistant',
+        tool_calls: calls.map(({ name, args }, index) => ({
+          id: `call_${index}`,
+          function: { name, arguments: JSON.stringify(args) },
+        })),
+      },
+    }],
+  });
+}
+
+async function verifyVaultTools() {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'traces-chat-tools-'));
+  const vaultRoot = path.join(temp, 'vault');
+  const outside = path.join(temp, 'outside.md');
+  const previousRouteRoot = process.env.TRACES_VAULT_DIR;
+  const previousIpcRoot = getVaultRoot();
+  const request = { messages: options.messages, model: options.model, provider: 'openai', apiKey } as const;
+  const routeChat = () => POST(new Request('http://localhost/api/chat', {
+    method: 'POST',
+    body: JSON.stringify(request),
+  }));
+
+  try {
+    await fs.mkdir(vaultRoot);
+    await fs.writeFile(outside, 'Outside the vault');
+    await fs.symlink(outside, path.join(vaultRoot, 'outside-link.md'));
+    process.env.TRACES_VAULT_DIR = vaultRoot;
+    setVaultRoot(vaultRoot);
+
+    const calls: ToolCallRecord[] = [
+      {
+        name: 'write_file',
+        args: { path: 'notes/note.md', content: 'Cat cat Cat' },
+        result: 'File written: notes/note.md',
+      },
+      { name: 'list_files', args: {}, result: '["notes/note.md"]' },
+      {
+        name: 'edit_file',
+        args: { path: 'notes/note.md', old_text: '', new_text: 'dog' },
+        result: 'Error: old_text is required',
+      },
+      {
+        name: 'edit_file',
+        args: { path: 'notes/note.md', old_text: 'CAT', new_text: 'dog' },
+        result: 'Error: Could not find the specified text in notes/note.md',
+      },
+      {
+        name: 'edit_file',
+        args: { path: 'notes/note.md', old_text: 'Cat', new_text: '$&' },
+        result: 'File edited: notes/note.md',
+      },
+      { name: 'read_file', args: { path: 'notes/note.md' }, result: '$& cat $&' },
+      { name: 'search_files', args: { query: ' cAt ' }, result: '["notes/note.md"]' },
+      { name: 'search_files', args: { query: 'dog' }, result: '[]' },
+      { name: 'search_files', args: { query: ' ' }, result: 'Error: query is required' },
+      {
+        name: 'read_file',
+        args: { path: '../outside.md' },
+        result: 'Error: Path traversal blocked: ../outside.md',
+      },
+      {
+        name: 'edit_file',
+        args: { path: 'outside-link.md', old_text: 'Outside', new_text: 'Changed' },
+        result: 'Error: Path traversal blocked: outside-link.md',
+      },
+      { name: 'delete_file', args: { path: 'notes/note.md' }, result: 'File deleted: notes/note.md' },
+    ];
+    const expected = { message: 'Done.', toolCalls: calls };
+
+    await withFetch([toolReply(calls), Response.json(openAITextReply)], async () => {
+      assert.deepEqual(await handleChat(request), expected);
+    });
+    await withFetch([toolReply(calls), Response.json(openAITextReply)], async () => {
+      const response = await routeChat();
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), expected);
+    });
+    assert.equal(await fs.readFile(outside, 'utf8'), 'Outside the vault');
+
+    // Change the link after the edit read so the write must check it again.
+    const inside = await fs.realpath(vaultRoot);
+    const note = path.join(inside, 'target.md');
+    const link = path.join(vaultRoot, 'edit-link.md');
+    await fs.writeFile(note, 'Original');
+    await fs.symlink(note, link);
+    const readFile = fs.readFile;
+    const readThenMoveLink = mock.method(fs, 'readFile', async (...args: Parameters<typeof readFile>) => {
+      const content = await readFile(...args);
+      if (args[0] === note) {
+        await fs.unlink(link);
+        await fs.symlink(outside, link);
+      }
+      return content;
+    });
+    try {
+      const edit = { name: 'edit_file', args: { path: 'edit-link.md', old_text: 'Original', new_text: 'Changed' } };
+      await withFetch([toolReply([edit]), Response.json(openAITextReply)], async () => {
+        const response = await routeChat();
+        assert.equal(response.status, 200);
+        assert.deepEqual((await response.json()).toolCalls, [
+          { ...edit, result: 'Error: Path traversal blocked: edit-link.md' },
+        ]);
+      });
+    } finally {
+      readThenMoveLink.mock.restore();
+    }
+    assert.equal(await fs.readFile(note, 'utf8'), 'Original');
+    assert.equal(await fs.readFile(outside, 'utf8'), 'Outside the vault');
+  } finally {
+    if (previousRouteRoot === undefined) delete process.env.TRACES_VAULT_DIR;
+    else process.env.TRACES_VAULT_DIR = previousRouteRoot;
+    if (previousIpcRoot) setVaultRoot(previousIpcRoot);
+    await fs.rm(temp, { recursive: true, force: true });
+  }
+}
+
 async function main() {
   await verifyOpenAI();
   await verifyIpcIterationLimit();
@@ -311,6 +438,7 @@ async function main() {
   await verifyOllamaEndpointPrecedence();
   await verifyAnthropic();
   await verifyGemini();
+  await verifyVaultTools();
   console.log('chat-providers verification passed');
 }
 

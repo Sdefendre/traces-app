@@ -4,7 +4,7 @@ import {
   writeFile,
   deleteFile,
 } from './file-system';
-import { replaceAllLiteral } from '../../shared/replace-text';
+import { createVaultToolExecutor } from '../../shared/chat-vault-tools';
 import { isByoAgentId } from '../../shared/byo-agents';
 import { handleByoChat } from './byo-agents';
 import { streamChatWithModel } from '../../shared/ai-chat';
@@ -19,7 +19,6 @@ import {
   type ChatMessage,
   type ChatProvider,
   type ChatResult,
-  type ExecuteTool,
 } from '../../shared/chat-providers';
 import type { LanguageModel } from 'ai';
 
@@ -42,55 +41,7 @@ interface ChatRequest {
 // Tool execution — uses file-system.ts functions
 // ---------------------------------------------------------------------------
 
-const executeTool: ExecuteTool = async (toolName, args) => {
-  switch (toolName) {
-    case 'list_files': {
-      const files = await listFiles();
-      return JSON.stringify(files);
-    }
-    case 'read_file': {
-      return await readFile(args.path);
-    }
-    case 'write_file': {
-      await writeFile(args.path, args.content);
-      return `File written: ${args.path}`;
-    }
-    case 'edit_file': {
-      if (!args.old_text) return 'Error: old_text is required';
-      const content = await readFile(args.path);
-      const updated = replaceAllLiteral(content, args.old_text, args.new_text ?? '');
-      if (updated === null) {
-        return `Error: Could not find the specified text in ${args.path}`;
-      }
-      await writeFile(args.path, updated);
-      return `File edited: ${args.path}`;
-    }
-    case 'delete_file': {
-      await deleteFile(args.path);
-      return `File deleted: ${args.path}`;
-    }
-    case 'search_files': {
-      const query = typeof args.query === 'string' ? args.query.trim() : '';
-      if (!query) return 'Error: query is required';
-      const needle = query.toLowerCase();
-      const files = await listFiles();
-      const results: string[] = [];
-      for (const file of files) {
-        try {
-          const content = await readFile(file);
-          if (content.toLowerCase().includes(needle)) {
-            results.push(file);
-          }
-        } catch {
-          // Skip unreadable or vanished files during search
-        }
-      }
-      return JSON.stringify(results);
-    }
-    default:
-      return `Unknown tool: ${toolName}`;
-  }
-};
+const executeTool = createVaultToolExecutor({ listFiles, readFile, writeFile, deleteFile });
 
 // ---------------------------------------------------------------------------
 // Main handler — exported for IPC registration

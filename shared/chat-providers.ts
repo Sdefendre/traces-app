@@ -4,7 +4,7 @@
  *
  * Used by both the Electron IPC handler (main/ipc/chat-handler.ts) and the
  * Next dev API route (src/app/api/chat/route.ts). Each entry point injects
- * its own `executeTool`, which is the only real difference between them.
+ * the shared tool executor with its own vault filesystem functions.
  * Do not copy these loops into an entry point; the `chat-providers/shared-loop`
  * ESLint rule checks common provider endpoint spellings and the names of
  * the shared tool builders outside this module.
