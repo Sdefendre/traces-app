@@ -1,4 +1,3 @@
-// @ts-nocheck — R3F JSX intrinsics not typed with React 19
 'use client';
 
 import { useEffect, useRef, useMemo } from 'react';
@@ -200,7 +199,7 @@ function ShootingStarTrail({
 
   return (
     <group>
-      <line ref={lineRef} geometry={geom} visible={false}>
+      <threeLine ref={lineRef} geometry={geom} visible={false}>
         <lineBasicMaterial
           vertexColors
           transparent
@@ -209,7 +208,7 @@ function ShootingStarTrail({
           blending={THREE.AdditiveBlending}
           linewidth={1}
         />
-      </line>
+      </threeLine>
       <points ref={headRef} geometry={headGeom} visible={false}>
         <pointsMaterial
           map={starTexture}

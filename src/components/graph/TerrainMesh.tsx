@@ -1,4 +1,3 @@
-// @ts-nocheck — R3F JSX intrinsics not typed with React 19
 'use client';
 
 import { useEffect, useMemo, useRef } from 'react';
@@ -16,7 +15,7 @@ interface TerrainMeshProps {
 }
 
 export function TerrainMesh({ config }: TerrainMeshProps) {
-  const wireRef = useRef<THREE.Mesh>(null);
+  const wireRef = useRef<THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>>(null);
   const mousePos = useRef(new THREE.Vector3(0, -9999, 0));
   const lowPowerMode = useGraphStore((s) => s.settings.lowPowerMode);
 
