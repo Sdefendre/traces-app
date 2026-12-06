@@ -21,11 +21,12 @@ const config = [
   ...compat.extends('next/core-web-vitals', 'next/typescript'),
   {
     rules: {
-      // Several react-three-fiber components opt out of type checking because R3F's JSX
-      // intrinsics are not typed for React 19. Require an explanation on each one.
+      // Whole-file `@ts-nocheck` is banned. R3F intrinsics are typed by @react-three/fiber v9
+      // itself (it augments React 19's JSX); use `threeLine`/`threeAudio`/`threeSource`/`threePath`
+      // where a three.js name collides with a DOM element (e.g. <line> is typed as SVG).
       '@typescript-eslint/ban-ts-comment': [
         'error',
-        { 'ts-nocheck': 'allow-with-description', 'ts-ignore': 'allow-with-description' },
+        { 'ts-nocheck': true, 'ts-ignore': 'allow-with-description' },
       ],
     },
   },
