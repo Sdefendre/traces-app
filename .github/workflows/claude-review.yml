@@ -24,6 +24,8 @@ jobs:
         with:
           fetch-depth: 1
       - uses: anthropics/claude-code-action@v1
+        id: claude
+        continue-on-error: true
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           allowed_bots: 'cursor[bot]'
@@ -35,3 +37,6 @@ jobs:
             Skip only if Claude already reviewed this exact head SHA.
             /code-review:code-review --comment ${{ github.repository }}/pull/${{ github.event.pull_request.number }}
           claude_args: '--allowedTools "mcp__github_inline_comment__create_inline_comment"'
+      - name: Note skipped Claude review
+        if: steps.claude.outcome == 'failure'
+        run: echo "::warning title=Claude Code Review did not run::Claude call failed (likely CLAUDE_CODE_OAUTH_TOKEN usage limit or expired token). Review skipped; this check is non-blocking."
