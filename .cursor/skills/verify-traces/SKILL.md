@@ -15,7 +15,7 @@ This skill is for the next agent. Drive the real window. Do not call internal st
 
 Do not use `pnpm dev` for verification. `scripts/dev.mjs` starts Next on port 3333 and Electron with the real login `HOME`. Electron then creates and uses `~/Desktop/Traces Notes`. That is the user's vault.
 
-`main/index.ts` uses `TRACES_VAULT_DIR` when set, otherwise `path.join(app.getPath('home'), 'Desktop', 'Traces Notes')`. `launch.sh` sets `TRACES_VAULT_DIR` to the run's scratch vault: a fake `HOME` isolates the vault on Linux but not on macOS, where `app.getPath('home')` is the OS account home. Isolation is that scratch vault plus a fake `HOME`, `--user-data-dir`, and `--remote-debugging-port`. An inherited `TRACES_VAULT_DIR` overrides the one launch sets, so unset it before launching. Browser-only chat and realtime tool routes use `VAULT_PATH` the same way; the desktop window uses Electron IPC and does not call those routes.
+`main/index.ts` uses `TRACES_VAULT_DIR` when set, otherwise a saved `settings.vaultPath` if it exists as a directory, otherwise `path.join(app.getPath('home'), 'Desktop', 'Traces Notes')` (seeding starter notes when that default folder does not exist yet). `launch.sh` sets `TRACES_VAULT_DIR` to the run's scratch vault: a fake `HOME` isolates the vault on Linux but not on macOS, where `app.getPath('home')` is the OS account home. Isolation is that scratch vault plus a fake `HOME`, `--user-data-dir`, and `--remote-debugging-port`. An inherited `TRACES_VAULT_DIR` overrides the one launch sets, so unset it before launching. Browser-only chat and realtime tool routes use `TRACES_VAULT_DIR` or `VAULT_PATH` the same way; the desktop window uses Electron IPC and does not call those routes.
 
 From the repo root:
 
@@ -32,7 +32,7 @@ source /tmp/traces-verify-<run-id>/run.env
 3. Seeds `Verify Alpha.md` and `Verify Beta.md` in that vault. Alpha wiki-links to Beta.
 4. Compiles the Electron main process with `pnpm exec tsc -p tsconfig.electron.json`.
 5. Starts `pnpm exec next dev -p 3333 --turbo` in its own session.
-6. Starts `pnpm exec electron .` with `HOME` set to the fake home, `TRACES_VAULT_DIR` set to the scratch vault, the real `XAUTHORITY` and `DISPLAY` (on Linux a fake HOME hides `~/.Xauthority` and Electron exits), `--user-data-dir` under the run dir, `--remote-debugging-port` (default 9333), `--no-sandbox`, and `--disable-gpu`. Both processes go through `start_detached` in `common.sh`: `setsid` where it exists, a `python3` `os.setsid()` shim on macOS, which has no `setsid(1)`. On Linux any X server on `$DISPLAY` works, Xvfb or a VNC server such as `Xtigervnc :1`; if none is running, start `Xvfb :1 -screen 0 1600x1000x24` yourself before launch, `launch.sh` does not start one. On macOS Electron uses the window server and `DISPLAY`/`XAUTHORITY` are ignored.
+6. Starts `node_modules/.bin/electron .` with `ELECTRON_RUN_AS_NODE` unset (so Electron launches in GUI mode even from an Electron host), `HOME` set to the fake home, `TRACES_DEV=1` (required by `main/index.ts` to load `http://localhost:3333`), `TRACES_VAULT_DIR` set to the scratch vault, the real `XAUTHORITY` and `DISPLAY` (on Linux a fake HOME hides `~/.Xauthority` and Electron exits), `--user-data-dir` under the run dir, `--remote-debugging-port` (default 9333), `--remote-allow-origins="*"`, `--no-sandbox`, `--disable-gpu`, and `--disable-dev-shm-usage`. Both processes go through `start_detached` in `common.sh`: `setsid` where it exists, a `python3` `os.setsid()` shim on macOS, which has no `setsid(1)`. On Linux any X server on `$DISPLAY` works, Xvfb or a VNC server such as `Xtigervnc :1`; if none is running, start `Xvfb :1 -screen 0 1600x1000x24` yourself before launch, `launch.sh` does not start one. On macOS Electron uses the window server and `DISPLAY`/`XAUTHORITY` are ignored.
 7. Waits until Next answers, CDP lists a page on `http://localhost:3333`, `document.title` is `Traces`, `window.electronAPI` exists, and the loading copy is gone.
 8. Writes `state.json` and `run.env`. Evidence directory: `.cursor/skills/verify-traces/evidence/<run-id>/`.
 
@@ -44,7 +44,7 @@ Ready signals:
 
 Electron in dev always loads `http://localhost:3333`. You cannot run two desktop instances side by side. If 3333 is taken, stop. Cleanup the verify run that owns it, or leave the foreign process alone. Never `pkill` by name.
 
-`pnpm start` is unpackaged Electron, so it still loads `http://localhost:3333` (`!app.isPackaged` in `main/index.ts`). A packaged app loads `path.join(app.getAppPath(), 'out', 'index.html')`. Neither is the verification launch. Both use the real login home unless `TRACES_VAULT_DIR` is set.
+`main/index.ts` loads `http://localhost:3333` only when `!app.isPackaged && process.env.TRACES_DEV === '1'` (`pnpm dev` and `launch.sh`). `pnpm start` (without `TRACES_DEV=1`) and packaged apps both load `path.join(app.getAppPath(), 'out', 'index.html')`. Neither is the verification launch. Both use the real login home (or saved `vaultPath`) unless `TRACES_VAULT_DIR` is set.
 
 If `node_modules/.bin/electron --version` fails, the Electron binary was skipped on install; `pnpm install` reports it as `ERR_PNPM_IGNORED_BUILDS` when the postinstall script is not approved. `node node_modules/electron/install.js` is the documented repair, but Electron 43 with `@electron/get` 5.x fails it with `ERR_REQUIRE_ESM`; in that case copy `dist/` and `path.txt` from a checkout with the same Electron version into `node_modules/.pnpm/electron@<version>/node_modules/electron/`. Neither is a product change.
 
@@ -96,12 +96,12 @@ Stable handles from this repo, not coordinates:
 | What | Handle |
 | --- | --- |
 | Files search | `input` placeholder `Search...` |
-| New note, Files header | `button` title `New Note` |
+| New note, Files header | `button` title `New Note` (`New Folder` creates an empty folder) |
 | Open folder | `button` title `Open Folder`. Native dialog. Do not click it. |
 | Collapse / expand Files | `button` title `Collapse sidebar`, then `Expand sidebar` on the left strip |
 | Empty Files | `No notes yet`, buttons `New Note` and `Open Folder`, footer `0 notes` |
 | No search match | `No notes match “{query}”`, button `Clear search` |
-| File row menu | right-click a row. `role=menuitem` `Copy Path`, `Delete`. Delete asks `window.confirm`. |
+| File row menu | right-click a file row: `role=menuitem` `Rename`, `Copy Path`, `Delete` (Delete asks `window.confirm`). Right-click a folder row: `New Note in Folder`, `Copy Path`. |
 | New note empty editor | button text `New Note`, or title `New note` |
 | Note name field | `input` placeholder `Note name...` |
 | Empty editor copy | `No note selected` |
@@ -111,7 +111,7 @@ Stable handles from this repo, not coordinates:
 | Editor status bar | `{n} words · {n} chars · {n} min read · {n} lines` under the editor |
 | CodeMirror | `.cm-content`, lines `.cm-line` |
 | Preview toggle | title `Switch to preview` or `Switch to editor` |
-| Empty graph | `[role=status]` overlay `No notes yet`, buttons `New Note` and `Open Folder` |
+| Empty graph | `[role=status]` overlay `No notes yet`, buttons `New Note` and `Open Folder` (view, shape, zoom, and fullscreen controls hide when the vault has no notes) |
 | Graph views | `role=group` `aria-label="Graph view"`, buttons `Galaxy View`, `Terrain View`, `Cluster View`, `Particle View` |
 | Particle shapes | `[data-particle-shape=mobius\|toroidal\|harmonics\|lissajous\|fractal]`, `aria-label` like `Use Möbius Strip particle shape` |
 | Graph zoom / chrome | titles `Zoom out`, `Zoom in`, `Collapse graph panel`, `Fullscreen`, `Exit fullscreen` |
@@ -148,7 +148,7 @@ Delete a note from the row menu: `click --text "Verify Beta" --button right`, th
 
 Graph node clicks land on a WebGL canvas. There is no DOM node per note. Prove view toggles and particle shape buttons from ARIA. Treat canvas picking as best-effort.
 
-Chat needs a signed-in CLI or an API key. Traces fails closed. Missing Codex, Grok CLI, or Claude is not a product regression. Do not paste keys into Settings to force a chat proof.
+Chat needs a signed-in ChatGPT account, a signed-in CLI, a configured Ollama endpoint, or an API key. Traces fails closed. Missing ChatGPT sign-in, Codex, Grok CLI, or Claude is not a product regression. Do not paste keys into Settings to force a chat proof.
 
 The Pages site is `features/pages-site.md`. Use `helpers/pages-check.sh`. That path does not need Electron.
 
@@ -168,7 +168,7 @@ Every proof needs:
 Standards:
 
 - Exercise the real Files / Notes / Graph / Pages path. Do not `useEditorStore.setState` or write the vault from a Node script and call that a UI proof.
-- `pnpm verify:editor`, `pnpm verify:particles`, `pnpm verify:wiki-link`, `pnpm verify:webmcp`, `pnpm verify:logic`, `pnpm verify:byo`, `pnpm verify:byo-runtime`, `pnpm verify:note-stats`, `pnpm verify:api-errors`, and `pnpm verify:ai-stream` are module proofs. Keep those logs in evidence when the change is in that module. They do not replace a window drive.
+- `pnpm test` and the individual `pnpm verify:*` scripts listed under Helpers are module proofs. Keep those logs in evidence when the change is in that module. They do not replace a window drive.
 - Mocks are already how `scripts/verify-webmcp.mjs` and `scripts/verify-byo-agents.ts` work. That is the production boundary for those scripts. Do not invent a fake `electronAPI` in the window.
 - Never upload notes. Never copy vault files to the Pages site, a gist, or chat.
 
@@ -239,19 +239,22 @@ helpers/cleanup.sh
 Repo logic scripts, from the repo root. Run the matching one when you change that code. They use temp dirs. They do not open the window.
 
 ```bash
-pnpm verify:editor      # editor store, tab close, rename, failed save
-pnpm verify:particles   # particle layout and morph math
-pnpm verify:wiki-link   # [[Note|label]] parse and preview
-pnpm verify:webmcp      # marketing tools + in-app path helpers
-pnpm verify:logic       # parseVault + file tree after build:electron
-pnpm verify:byo         # bring-your-own agent argument builders
-pnpm verify:byo-runtime # compiled BYO chat against a temp vault
-pnpm verify:note-stats  # editor footer counts prose, not markdown punctuation
-pnpm verify:api-errors  # upstream AI and voice errors stay readable sentences
-pnpm verify:ai-stream   # AI SDK 5 streaming through streamChatWithModel (mocked)
+pnpm test                   # full unit/module verification suite (includes secret-storage, shooting-star, ts-nocheck)
+pnpm verify:editor          # editor store, tab close, rename, failed save
+pnpm verify:particles       # particle layout and morph math
+pnpm verify:wiki-link       # [[Note|label]] parse, folder paths, and preview
+pnpm verify:webmcp          # marketing tools + in-app path helpers
+pnpm verify:logic           # parseVault + file tree after build:electron
+pnpm verify:byo             # bring-your-own agent argument builders
+pnpm verify:byo-runtime     # compiled BYO chat against a temp vault
+pnpm verify:note-stats      # editor footer counts prose, not markdown punctuation
+pnpm verify:api-errors      # upstream AI and voice errors stay readable sentences
+pnpm verify:ai-stream       # AI SDK 5 streaming through streamChatWithModel (mocked)
 pnpm verify:vault-watcher   # watcher ignore rules use paths relative to the vault root
 pnpm verify:chat-settings   # provider/model default, Ollama endpoint, missing-key send guard
+pnpm verify:chat-providers  # shared multi-provider chat loop used by IPC and Next route
 pnpm verify:sidebar-editor  # collapsed-Files shortcuts and spellcheck after a tab switch
+pnpm verify:chatgpt-auth    # Sign in with ChatGPT OAuth PKCE, JWKS, and account store
 ```
 
 Feature map: `features/README.md`. Keep it honest with `/maintain-verification-skill` when the app changes.

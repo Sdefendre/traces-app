@@ -26,7 +26,7 @@ Preconditions:
 - Seeded `Verify Alpha` and `Verify Beta` are visible in Files.
 - Files is expanded. If it is not, `node helpers/drive.mjs click --title "Expand sidebar"`.
 
-- **Click focus.** Run `node helpers/drive.mjs click --placeholder "Search..."`. The next snapshot lists an input whose placeholder is `Search...`.
+- **Click focus.** Run `node helpers/drive.mjs click --placeholder "Search..."`. `eval --js 'document.activeElement?.placeholder'` returns `Search...` (a snapshot lists the input whenever Files is expanded, even without focus).
 - **Shortcut focus.** With Files expanded, click `.cm-content` or the graph so the box loses focus, then run `node helpers/drive.mjs shortcut --key f`. `document.activeElement.placeholder` is `Search...`.
 - **Shortcut while collapsed.** Run `node helpers/drive.mjs click --title "Collapse sidebar"`, then `node helpers/drive.mjs shortcut --key f`. Files expands (`Expand sidebar` is gone) and `document.activeElement.placeholder` is `Search...`. Do not pre-expand Files, or the recipe proves nothing about the collapsed state.
 - **Title match.** Run `node helpers/drive.mjs fill --placeholder "Search..." --value "alpha"`. Snapshot `filesText` includes `Verify Alpha` and does not include `Verify Beta`. Note count at the bottom still reports the full vault size. Filtering is visual only.
@@ -36,11 +36,11 @@ Preconditions:
 - **Open a result.** With `alpha` in the box, run `node helpers/drive.mjs click --text "Verify Alpha"`. The click reports a `SPAN` inside Files, `.cm-content` appears, and its first line is `# Verify Alpha`.
 - **Proof.** Capture the `alpha` filter. Run `node helpers/drive.mjs snapshot --path "$TRACES_VERIFY_EVIDENCE/search/alpha.snapshot.json"` and `node helpers/drive.mjs screenshot --path "$TRACES_VERIFY_EVIDENCE/search/alpha.png"`. The snapshot input value is `alpha` and `filesText` is `TRACES NOTES Verify Alpha 2 notes`. The PNG shows the Files list with Alpha and without Beta.
 
-Module support, not a substitute: `pnpm verify:webmcp` covers `matchNotePaths` and marketing tools. A passing script is not a Files search proof.
+Module support, not a substitute: `pnpm verify:webmcp` covers `matchNotePaths` and marketing tools, and `pnpm verify:sidebar-editor` covers collapsed-Files search focus in the UI store. Passing scripts are not a Files search proof.
 
 ## Gotchas
 
-- Search matches the path string, not the markdown body. Body text in Alpha will not match.
+- Search matches the path string, not the markdown body. Body text in Alpha will not match. Empty folders are also filtered by vault-relative path, so a matching empty folder stays visible instead of showing `No notes match`.
 - Snapshot `text` is the whole window. Graph node labels are DOM overlays, so `Verify Beta` stays in `text` under any filter. Only `filesText` proves the tree.
 - `wait-text --text "Verify Alpha"` is satisfied by the graph label before any note opens. Assert `.cm-content` or the first `.cm-line` instead.
 - The query lives in the UI store, so it survives collapsing and expanding Files. Clear it before a recipe that expects an empty box.
