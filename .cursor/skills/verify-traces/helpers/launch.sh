@@ -12,7 +12,7 @@ require_cmd pnpm
 require_cmd curl
 
 [ -d "$REPO_ROOT/node_modules" ] || die "run pnpm install in $REPO_ROOT first"
-"$REPO_ROOT/node_modules/.bin/electron" --version >/dev/null 2>&1 || die "Electron binary missing. From $REPO_ROOT run: node node_modules/electron/install.js"
+env -u ELECTRON_RUN_AS_NODE "$REPO_ROOT/node_modules/.bin/electron" --version >/dev/null 2>&1 || die "Electron binary missing. From $REPO_ROOT run: node node_modules/electron/install.js"
 
 NEXT_PORT="${TRACES_VERIFY_NEXT_PORT:-$DEFAULT_NEXT_PORT}"
 CDP_PORT="${TRACES_VERIFY_CDP_PORT:-$DEFAULT_CDP_PORT}"
@@ -110,7 +110,7 @@ ELECTRON_ENV=(
 if [ -n "$REAL_XDG_RUNTIME_DIR" ]; then
   ELECTRON_ENV+=(XDG_RUNTIME_DIR="$REAL_XDG_RUNTIME_DIR")
 fi
-start_detached env "${ELECTRON_ENV[@]}" \
+start_detached env -u ELECTRON_RUN_AS_NODE "${ELECTRON_ENV[@]}" \
   "$ELECTRON_BIN" . \
   --user-data-dir="$RUN_DIR/user-data" \
   --remote-debugging-port="$CDP_PORT" \

@@ -14,6 +14,7 @@ The Graph panel draws the vault as a 3D wiki-link graph. Galaxy, Terrain, Cluste
 - `graph-fullscreen` enters and exits fullscreen graph.
 - `graph-collapse` collapses Graph to a left-edge tab and expands it again.
 - `graph-empty` overlays `No notes yet` with `New Note` and `Open Folder` when the vault has no notes.
+- `graph-open-node` clicks a node on the WebGL canvas to open that note (best-effort; see Gotchas).
 
 ## How to get to it (user POV)
 
@@ -36,12 +37,12 @@ Preconditions:
 - **Galaxy.** Run `node helpers/drive.mjs click --name "Galaxy View"`. The button `aria-pressed` is `true`. Other view buttons are `false`.
 - **Terrain.** Run `node helpers/drive.mjs click --name "Terrain View"`. `Terrain View` is pressed.
 - **Cluster.** Run `node helpers/drive.mjs click --name "Cluster View"`. `Cluster View` is pressed.
-- **Particle.** Run `node helpers/drive.mjs click --name "Particle View"`. `Particle View` is pressed and the `Particle shape` group is in the snapshot.
-- **Shape.** Run `node helpers/drive.mjs click --name "Use Toroidal Vortex particle shape"`. The button with `data-particle-shape="toroidal"` has `aria-pressed="true"`. Repeat for `Use Möbius Strip particle shape`, `Use Spherical Harmonics particle shape`, `Use Lissajous Curve particle shape`, and `Use Fractal Branches particle shape` if you are covering every shape.
+- **Particle.** Run `node helpers/drive.mjs click --name "Particle View"`. `Particle View` is pressed and the five `Use ... particle shape` buttons appear in `snapshot.buttons` (the `[role="group"][aria-label="Particle shape"]` wrapper is in the DOM and can be confirmed with `eval`).
+- **Shape.** Run `node helpers/drive.mjs click --name "Use Toroidal Vortex particle shape"`. `snapshot.buttons` shows `Use Toroidal Vortex particle shape` with `pressed: "true"` (and in the DOM, `[data-particle-shape="toroidal"]` has `aria-pressed="true"`). Repeat for `Use Möbius Strip particle shape`, `Use Spherical Harmonics particle shape`, `Use Lissajous Curve particle shape`, and `Use Fractal Branches particle shape` if you are covering every shape.
 - **Zoom.** Run `node helpers/drive.mjs click --title "Zoom in"` then `node helpers/drive.mjs click --title "Zoom out"`. The canvas stays mounted. There is no numeric zoom readout to assert.
 - **Fullscreen.** Run `node helpers/drive.mjs click --title "Fullscreen"`. Files, Notes, Chat, and the Settings gear go away. `Exit fullscreen` is present. Run `node helpers/drive.mjs click --title "Exit fullscreen"` to return. `press --key Escape` also returns.
 - **Collapse.** Run `node helpers/drive.mjs click --title "Collapse graph panel"`. A left-edge tab titled `Expand graph` appears and `canvases` drops to 0. Its label is `Graph` in markup and `GRAPH` in snapshot text because the strip uppercases. Run `node helpers/drive.mjs click --title "Expand graph"` to restore the canvas.
-- **Empty vault.** Precondition: the isolated vault has no notes. Delete the seeds from the row menu (`notes-delete`) or delete the `.md` files inside `$TRACES_VERIFY_VAULT` as setup, then wait for the watcher. Leave the vault directory itself in place. Snapshot: `canvases` is 1, `filesText` reads `No notes yet ... 0 notes`, and `document.querySelector('[role=status]').innerText` starts with `No notes yet`. Run `node helpers/drive.mjs click --selector '[role=status] button'`. The `Note name...` field appears. Press Escape, then restore `Verify Alpha.md` and `Verify Beta.md` on disk and confirm the overlay is gone.
+- **Empty vault.** Precondition: the isolated vault has no notes. Delete the seeds from the row menu (`notes-delete`) or delete the `.md` files inside `$TRACES_VERIFY_VAULT` as setup, then wait for the watcher. Leave the vault directory itself in place. Snapshot: `canvases` is 1, `filesText` reads `No notes yet ... 0 notes`, `document.querySelector('[role=status]').innerText` starts with `No notes yet`, and view, shape, zoom, and fullscreen buttons are hidden (only `Collapse graph panel` stays visible). Run `node helpers/drive.mjs click --selector '[role=status] button'`. The `Note name...` field appears. Press Escape, then restore `Verify Alpha.md` and `Verify Beta.md` on disk and confirm the overlay is gone.
 - **Proof.** After Particle View is selected, run `node helpers/drive.mjs snapshot --path "$TRACES_VERIFY_EVIDENCE/graph/particle.snapshot.json"` and `node helpers/drive.mjs screenshot --path "$TRACES_VERIFY_EVIDENCE/graph/particle.png"`. The snapshot has `Particle View` pressed and `canvases > 0`. The PNG shows the graph panel, not Settings.
 
 Module support, not a substitute: `pnpm verify:particles` from the repo root. Keep the log if the change was layout math.
@@ -50,7 +51,7 @@ Module support, not a substitute: `pnpm verify:particles` from the repo root. Ke
 
 - Node click-to-open hits a `<canvas>`. There is no accessible name per star. If a canvas click fails to open a note, report `graph-open-node` unreachable. Do not open the note from the Files tree and call the graph click proven.
 - Settings hides the graph without unmounting it. Close Settings before asserting views.
-- Particle shape buttons exist only in Particle View.
+- Particle shape buttons exist only in Particle View while the vault has at least one note (`hasFiles`). View, zoom, and fullscreen controls also hide when the vault is empty.
 - Low Power Mode is a Settings > Graph switch with `aria-label="Low Power Mode"`. It is not required for the view toggles.
 - Every view switch resets the camera, so a zoom level does not carry from Galaxy into Terrain. Zoom proof belongs inside one view.
 - Control+2 also collapses Graph. If you already collapsed it from the button, the shortcut expands it again.
