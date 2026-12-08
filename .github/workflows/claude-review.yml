@@ -17,6 +17,6 @@ concurrency:
 jobs:
   review:
     if: github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' && github.event.pull_request.user.login != 'dependabot[bot]'
-    uses: Sdefendre/traces-app/.github/workflows/claude-review-reusable.yml@ci/reusable-claude-review
+    uses: Sdefendre/traces-app/.github/workflows/claude-review-reusable.yml@main
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
