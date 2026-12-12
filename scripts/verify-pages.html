@@ -1,0 +1,53 @@
+<!doctype html>
+<!-- Serve the repo on localhost, then open /scripts/verify-pages.html. No clipboard writes. -->
+<html lang="en">
+<meta charset="utf-8">
+<title>Pages copy check</title>
+<output>Running…</output>
+<iframe title="Traces landing page" width="390" height="844"></iframe>
+<script type="module">
+  const frame = document.querySelector('iframe');
+  const failures = [];
+  const check = (ok, message) => { if (!ok) failures.push(message); };
+  const loaded = new Promise(resolve => frame.onload = resolve);
+  frame.src = '../docs/index.html#run';
+  await loaded;
+  const page = frame.contentDocument;
+  const button = page.querySelector('[data-copy]');
+  const commands = page.getElementById('clone');
+  await page.fonts.ready;
+
+  function checkLayout() {
+    const label = `${frame.width}px ${button.textContent}`;
+    const range = page.createRange();
+    range.selectNodeContents(commands);
+    const control = button.getBoundingClientRect();
+    const overlaps = [...range.getClientRects()].some(rect =>
+      rect.right > control.left && rect.left < control.right &&
+      rect.bottom > control.top && rect.top < control.bottom);
+    check(!overlaps, `${label}: overlap`);
+    check(commands.scrollWidth <= commands.clientWidth, `${label}: clipped commands`);
+    check(page.documentElement.scrollWidth <= frame.clientWidth, `${label}: page overflow`);
+  }
+
+  Object.defineProperty(frame.contentWindow.navigator, 'clipboard', { value: undefined });
+  let allowCopy = true;
+  page.execCommand = action => allowCopy && action === 'copy' && page.activeElement.value === commands.textContent;
+  checkLayout();
+  button.focus();
+  button.click();
+  check(button.textContent === 'Copied', 'fallback did not copy the commands');
+  check(page.activeElement === button, 'lost focus after copy');
+  checkLayout();
+  allowCopy = false;
+  button.focus();
+  button.click();
+  check(page.getSelection().toString() === commands.textContent, 'missing manual selection');
+  check(page.activeElement === button, 'lost focus after denied copy');
+  checkLayout();
+  frame.width = 1280;
+  frame.height = 800;
+  checkLayout();
+  document.querySelector('output').textContent = failures.length ? `FAIL: ${failures.join('; ')}` : 'PASS';
+</script>
+</html>

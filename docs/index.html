@@ -212,11 +212,11 @@
         <p>Grab a desktop build from <a class="link" href="https://github.com/Sdefendre/traces-app/releases">GitHub Releases</a>, or run from source. Electron, Next.js 15, React Three Fiber. MIT license. Node 22 and pnpm 10 required; Ollama optional.</p>
       </div>
       <div class="term">
-        <button class="copy" type="button" data-copy aria-live="polite">Copy</button>
         <pre id="clone">git clone https://github.com/Sdefendre/traces-app.git
 cd traces-app
 pnpm install
 pnpm dev</pre>
+        <button class="copy" type="button" data-copy aria-live="polite">Copy</button>
       </div>
     </section>
     </main>
@@ -244,6 +244,7 @@ pnpm dev</pre>
 
       // Older browsers and non-secure contexts do not expose navigator.clipboard.
       const legacyCopy = (text) => {
+        const previousFocus = document.activeElement;
         const scratch = document.createElement("textarea");
         scratch.value = text;
         scratch.setAttribute("readonly", "");
@@ -254,6 +255,7 @@ pnpm dev</pre>
         let ok = false;
         try { ok = document.execCommand("copy"); } catch { ok = false; }
         document.body.removeChild(scratch);
+        if (previousFocus) previousFocus.focus({ preventScroll: true });
         return ok;
       };
 
@@ -269,11 +271,7 @@ pnpm dev</pre>
       button.addEventListener("click", async () => {
         const text = source.textContent;
         try {
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            await navigator.clipboard.writeText(text);
-          } else if (!legacyCopy(text)) {
-            throw new Error("execCommand copy failed");
-          }
+          await navigator.clipboard.writeText(text);
           setLabel("Copied", false);
         } catch {
           if (legacyCopy(text)) {
