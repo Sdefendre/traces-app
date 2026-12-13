@@ -1,4 +1,4 @@
-import { basenameWithoutExt, normalizeRelativePath } from './paths';
+import { basenameWithoutExt, normalizeRelativePath, parseNoteTarget } from './paths';
 
 export interface NotePathMatch {
   path: string;
@@ -32,19 +32,16 @@ export function matchNotePaths(files: string[], query: string): NotePathMatch[] 
  * Ambiguous names are not opened.
  */
 export function resolveNotePath(files: string[], requested: string): ResolvedNotePath {
-  const input = normalizeRelativePath(requested.trim());
-  const normalized = input.replace(/^(?:\.\/)+/, '');
+  const { path: normalized, withExt, preferExact } = parseNoteTarget(requested);
   if (!normalized) return { path: null, candidates: [] };
 
   const normalizedFiles = files.map((filePath) => normalizeRelativePath(filePath));
-  const lowerRequested = normalized.toLowerCase();
-  const hasMdExt = lowerRequested.endsWith('.md');
-  const withExt = hasMdExt ? normalized : `${normalized}.md`;
-  const lowerWithExt = withExt.toLowerCase();
 
   // A bare name must consider every folder, even if one match is at the root.
   // Use ./Index or Index.md to choose the root note explicitly.
-  if (input.includes('/') || hasMdExt) {
+  if (preferExact) {
+    const lowerRequested = normalized.toLowerCase();
+    const lowerWithExt = withExt.toLowerCase();
     const exact =
       normalizedFiles.find((filePath) => filePath === normalized || filePath === withExt) ??
       normalizedFiles.find((filePath) => {
@@ -52,7 +49,7 @@ export function resolveNotePath(files: string[], requested: string): ResolvedNot
         return lower === lowerRequested || lower === lowerWithExt;
       });
     if (exact) return { path: exact, candidates: [exact] };
-    if (input.includes('/')) return { path: null, candidates: [] };
+    if (normalized.includes('/')) return { path: null, candidates: [] };
   }
 
   const requestedName = basenameWithoutExt(normalized).toLowerCase();

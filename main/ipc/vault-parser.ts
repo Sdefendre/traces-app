@@ -2,7 +2,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import { getCategoryForPath } from '../../shared/vault-categories';
 import { realpathInsideRoot } from '../../shared/vault-guard';
-import { basenameWithoutExt, normalizeRelativePath } from './path-utils';
+import { basenameWithoutExt, normalizeRelativePath, parseNoteTarget } from '../../shared/paths';
 
 export interface GraphNode {
   id: string;
@@ -82,21 +82,17 @@ export async function parseVault(
   }
 
   function resolveLink(rawTarget: string): string | null {
-    const linkTarget = rawTarget.split('#')[0].trim();
-    if (!linkTarget) return null;
-    const input = normalizeRelativePath(linkTarget);
-    const asPath = input.replace(/^(?:\.\/)+/, '');
-    const hasMdExt = asPath.toLowerCase().endsWith('.md');
+    const { path: asPath, withExt, preferExact } = parseNoteTarget(rawTarget.split('#')[0]);
+    if (!asPath) return null;
     // Only explicit paths can prefer a root file over other notes of the same name.
-    if (input.includes('/') || hasMdExt) {
-      const withExt = hasMdExt ? asPath : `${asPath}.md`;
+    if (preferExact) {
       const exact =
         pathToId.get(asPath) ??
         pathToId.get(withExt) ??
         lowerPathToId.get(asPath.toLowerCase()) ??
         lowerPathToId.get(withExt.toLowerCase()) ??
         null;
-      if (exact || input.includes('/')) return exact;
+      if (exact || asPath.includes('/')) return exact;
     }
 
     const matches = pathsByName.get(basenameWithoutExt(asPath).toLowerCase()) ?? [];

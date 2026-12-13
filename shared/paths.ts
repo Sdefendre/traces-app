@@ -4,6 +4,18 @@ export function normalizeRelativePath(filePath: string): string {
   return filePath.replace(/\\/g, '/').replace(/\/+/g, '/').replace(/^\/+/, '');
 }
 
+/** ./Index prefers the root, but the prefix alone doesn't restrict basename lookup. */
+export function parseNoteTarget(target: string) {
+  const input = normalizeRelativePath(target.trim());
+  const path = input.replace(/^(?:\.\/)+/, '');
+  const hasMdExt = path.toLowerCase().endsWith('.md');
+  return {
+    path,
+    withExt: hasMdExt ? path : `${path}.md`,
+    preferExact: input.includes('/') || hasMdExt,
+  };
+}
+
 export function basenameWithoutExt(filePath: string): string {
   const normalized = normalizeRelativePath(filePath);
   const name = normalized.split('/').pop() || normalized;

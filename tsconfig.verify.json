@@ -31,6 +31,7 @@
     "src/lib/electron-api.ts",
     "electron.d.ts",
     "src/types/index.ts",
+    "src/types/webmcp.d.ts",
     "shared/paths.ts",
     "shared/tab-close-policy.ts",
     "src/lib/paths.ts",

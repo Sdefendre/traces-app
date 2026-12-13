@@ -4,11 +4,17 @@
  */
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
 import path from 'node:path';
 import { parseVault } from '../main/ipc/vault-parser';
 import { parseWikiLink, applyWikiLinks } from '../src/lib/wiki-link';
-import { resolveNotePath } from '../src/lib/webmcp-notes';
-import { resolveWikiLink as resolveWikiLinkPath, resolveWikiLinkTarget, sanitizeNoteTitle } from '../src/lib/wiki-links';
+import { matchNotePaths, resolveNotePath } from '../src/lib/webmcp-notes';
+import {
+  resolveWikiLink as resolveWikiLinkPath,
+  resolveWikiLinkTarget,
+  sanitizeNoteTitle,
+  wikiLinkNoteName,
+} from '../src/lib/wiki-links';
 
 function repoRoot(start: string): string {
   let dir = start;
@@ -182,4 +188,81 @@ async function verifyRootDuplicates() {
   );
 }
 
-verifyRootDuplicates().then(() => console.log('wiki-link verification passed'));
+const nestedOnly = ['Projects/Index.md', 'Alpha.md'];
+const prefixedCases = [
+  { files: nestedOnly, expected: 'Projects/Index.md' },
+  { files: [...nestedOnly, 'Index.md'], expected: 'Index.md' },
+  { files: [...ambiguous, 'Alpha.md'], expected: null },
+];
+
+async function verifyPrefixedLinks() {
+  for (const { files, expected } of prefixedCases) {
+    assert.deepEqual(resolveWikiLinkTarget(files, './Index'), {
+      path: expected,
+      candidates: expected ? [expected] : ambiguous,
+    });
+    const notes = new Map(files.map((file) => [file, file === 'Alpha.md' ? '[[./Index]]' : '']));
+    const graph = await parseVault('unused', files, notes);
+    assert.deepEqual(
+      graph.edges.filter((edge) => edge.type === 'wiki-link').map((edge) => edge.target),
+      expected ? [expected] : [],
+    );
+  }
+
+  const query = wikiLinkNoteName('./Index|overview');
+  assert.equal(query, 'Index');
+  assert.deepEqual(matchNotePaths(ambiguous, query).map((file) => file.path), ambiguous);
+  assert.equal(wikiLinkNoteName('Verify Beta'), 'Verify Beta');
+  assert.equal(sanitizeNoteTitle('./Missing|label'), 'Missing');
+  assert.deepEqual(resolveWikiLinkTarget(nestedOnly, './Other/Index'), { path: null, candidates: [] });
+}
+
+async function verifyOpenNote() {
+  // Load the real renderer stores and registered tool in Node, without an Electron bridge.
+  const hooks = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      const id = specifier.startsWith('@/') ? path.join(__dirname, '../src', specifier.slice(2)) : specifier;
+      return nextResolve(id, context);
+    },
+  });
+  const tools = new Map<string, WebMCP.ModelContextTool>();
+  const modelContext = { registerTool: (tool: WebMCP.ModelContextTool) => tools.set(tool.name, tool) };
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { modelContext } });
+  let unregister: (() => void) | undefined;
+  try {
+    const { registerTracesAppWebMcp } = await import('../src/lib/webmcp');
+    const { useVaultStore } = await import('../src/stores/vault-store');
+    const { useEditorStore } = await import('../src/stores/editor-store');
+    unregister = registerTracesAppWebMcp();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const openNote = tools.get('open-note');
+    assert.ok(openNote);
+    const options = { signal: new AbortController().signal };
+    for (const { files, expected } of prefixedCases) {
+      useEditorStore.getState().clearTabs();
+      useVaultStore.setState({ files, activeFile: null });
+      const result = await openNote.execute({ path: './Index' }, options);
+      if (expected) {
+        assert.deepEqual(result, { opened: true, path: expected });
+      } else {
+        assert.deepEqual(result, {
+          opened: false,
+          path: './Index',
+          candidates: ambiguous,
+          reason: 'Several notes share that name. Pass a full vault-relative path.',
+        });
+      }
+      assert.equal(useVaultStore.getState().activeFile, expected);
+      assert.equal(useEditorStore.getState().getActiveTab()?.path ?? null, expected);
+    }
+  } finally {
+    unregister?.();
+    Reflect.deleteProperty(globalThis, 'document');
+    hooks.deregister();
+  }
+}
+
+verifyRootDuplicates()
+  .then(verifyOpenNote)
+  .then(verifyPrefixedLinks)
+  .then(() => console.log('wiki-link verification passed'));
