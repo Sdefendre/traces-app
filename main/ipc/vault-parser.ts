@@ -84,19 +84,20 @@ export async function parseVault(
   function resolveLink(rawTarget: string): string | null {
     const linkTarget = rawTarget.split('#')[0].trim();
     if (!linkTarget) return null;
-    const asPath = normalizeRelativePath(linkTarget);
-    const withExt = asPath.toLowerCase().endsWith('.md') ? asPath : `${asPath}.md`;
-
-    const exact =
-      pathToId.get(asPath) ??
-      pathToId.get(withExt) ??
-      lowerPathToId.get(asPath.toLowerCase()) ??
-      lowerPathToId.get(withExt.toLowerCase()) ??
-      null;
-    if (exact) return exact;
-
-    // If the link specified a folder path, don't guess a different folder by basename.
-    if (asPath.includes('/')) return null;
+    const input = normalizeRelativePath(linkTarget);
+    const asPath = input.replace(/^(?:\.\/)+/, '');
+    const hasMdExt = asPath.toLowerCase().endsWith('.md');
+    // Only explicit paths can prefer a root file over other notes of the same name.
+    if (input.includes('/') || hasMdExt) {
+      const withExt = hasMdExt ? asPath : `${asPath}.md`;
+      const exact =
+        pathToId.get(asPath) ??
+        pathToId.get(withExt) ??
+        lowerPathToId.get(asPath.toLowerCase()) ??
+        lowerPathToId.get(withExt.toLowerCase()) ??
+        null;
+      if (exact || input.includes('/')) return exact;
+    }
 
     const matches = pathsByName.get(basenameWithoutExt(asPath).toLowerCase()) ?? [];
     // Two notes can share a name. Don't guess which one the link means.

@@ -5,9 +5,10 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { parseVault } from '../main/ipc/vault-parser';
 import { parseWikiLink, applyWikiLinks } from '../src/lib/wiki-link';
 import { resolveNotePath } from '../src/lib/webmcp-notes';
-import { resolveWikiLink as resolveWikiLinkPath, sanitizeNoteTitle } from '../src/lib/wiki-links';
+import { resolveWikiLink as resolveWikiLinkPath, resolveWikiLinkTarget, sanitizeNoteTitle } from '../src/lib/wiki-links';
 
 function repoRoot(start: string): string {
   let dir = start;
@@ -153,4 +154,32 @@ const widgetSource = readFileSync(
 );
 assert.match(widgetSource, /is-unresolved/, 'Editor widget must mark unresolved links');
 
-console.log('wiki-link verification passed');
+async function verifyRootDuplicates() {
+  const paths = ['Index.md', 'Projects/Index.md', 'Unique.md'];
+  for (const ordered of [paths, [...paths].reverse()]) {
+    const candidates = ordered.filter((file) => file.endsWith('Index.md'));
+    assert.deepEqual(resolveNotePath(ordered, 'index'), { path: null, candidates });
+    assert.deepEqual(resolveWikiLinkTarget(ordered, 'Index|overview'), { path: null, candidates });
+    assert.equal(resolveWikiLinkTarget(ordered, 'Index.md').path, 'Index.md');
+    assert.equal(resolveWikiLinkTarget(ordered, './Index').path, 'Index.md');
+    assert.equal(resolveWikiLinkTarget(ordered, 'Projects/Index').path, 'Projects/Index.md');
+    assert.equal(resolveWikiLinkTarget(ordered, 'Unique').path, 'Unique.md');
+  }
+
+  const notes = new Map([
+    ['Index.md', ''],
+    ['Projects/Index.md', ''],
+    ['Ambiguous.md', '[[index|overview]]'],
+    ['Root.md', '[[./Index]]'],
+    ['Explicit.md', '[[Index.md]]'],
+    ['Nested.md', '[[Projects/Index]]'],
+  ]);
+  const graph = await parseVault('unused', [...notes.keys()], notes);
+  assert.deepEqual(
+    graph.edges.filter((edge) => edge.type === 'wiki-link').map(({ source, target }) => [source, target]),
+    [['Root.md', 'Index.md'], ['Explicit.md', 'Index.md'], ['Nested.md', 'Projects/Index.md']],
+    'only explicit references may choose among duplicate names',
+  );
+}
+
+verifyRootDuplicates().then(() => console.log('wiki-link verification passed'));
