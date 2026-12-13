@@ -4,6 +4,10 @@ export function normalizeRelativePath(filePath: string): string {
   return filePath.replace(/\\/g, '/').replace(/\/+/g, '/').replace(/^\/+/, '');
 }
 
+export function isMarkdownFile(filePath: string): boolean {
+  return /\.md$/i.test(filePath);
+}
+
 /** ./Index prefers the root, but the prefix alone doesn't restrict basename lookup. */
 export function parseNoteTarget(target: string) {
   const input = normalizeRelativePath(target.trim());

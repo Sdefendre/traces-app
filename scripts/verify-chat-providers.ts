@@ -16,6 +16,7 @@ import {
 import { handleChat } from '../main/ipc/chat-handler';
 import { getVaultRoot, setVaultRoot } from '../main/ipc/file-system';
 import { POST } from '../src/app/api/chat/route';
+import { POST as realtimeTool } from '../src/app/api/realtime/tool/route';
 
 interface SentRequest {
   url: string;
@@ -380,17 +381,30 @@ async function verifyVaultTools() {
         result: 'Error: Path traversal blocked: outside-link.md',
       },
       { name: 'delete_file', args: { path: 'notes/note.md' }, result: 'File deleted: notes/note.md' },
+      {
+        name: 'write_file',
+        args: { path: 'Guide.MD', content: 'Mixed case' },
+        result: 'File written: Guide.MD',
+      },
+      { name: 'list_files', args: {}, result: '["Guide.MD"]' },
+      { name: 'search_files', args: { query: 'Mixed' }, result: '["Guide.MD"]' },
     ];
     const expected = { message: 'Done.', toolCalls: calls };
 
     await withFetch([toolReply(calls), Response.json(openAITextReply)], async () => {
       assert.deepEqual(await handleChat(request), expected);
     });
+    await fs.unlink(path.join(vaultRoot, 'Guide.MD'));
     await withFetch([toolReply(calls), Response.json(openAITextReply)], async () => {
       const response = await routeChat();
       assert.equal(response.status, 200);
       assert.deepEqual(await response.json(), expected);
     });
+    const search = await realtimeTool(new Request('http://localhost/api/realtime/tool', {
+      method: 'POST',
+      body: JSON.stringify({ toolName: 'search_files', args: { query: 'mixed' } }),
+    }));
+    assert.deepEqual(await search.json(), { result: '["Guide.MD"]' });
     assert.equal(await fs.readFile(outside, 'utf8'), 'Outside the vault');
 
     // Change the link after the edit read so the write must check it again.

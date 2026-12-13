@@ -34,6 +34,15 @@ Preconditions:
 - Settings is closed. An open Settings overlay hides the graph (`visibility: hidden`).
 
 - **Canvas present.** Run `node helpers/drive.mjs snapshot --path "$TRACES_VERIFY_EVIDENCE/graph/baseline.snapshot.json"`. `canvases` is greater than 0. Snapshot text does not include `Loading your knowledge graph`.
+- **WebGL context.** After the graph has mounted, run the check below. A canvas element can still be present when the renderer failed to create a context.
+
+  ```bash
+  node helpers/drive.mjs eval --js '(() => {
+    const gl = document.querySelector("canvas")?.getContext("webgl2");
+    return !!gl && !gl.isContextLost() && gl.drawingBufferWidth > 0 && gl.drawingBufferHeight > 0;
+  })()' | grep -qx true
+  ```
+
 - **Galaxy.** Run `node helpers/drive.mjs click --name "Galaxy View"`. The button `aria-pressed` is `true`. Other view buttons are `false`.
 - **Terrain.** Run `node helpers/drive.mjs click --name "Terrain View"`. `Terrain View` is pressed.
 - **Cluster.** Run `node helpers/drive.mjs click --name "Cluster View"`. `Cluster View` is pressed.

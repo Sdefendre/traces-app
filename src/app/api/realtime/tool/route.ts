@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import fs from 'fs/promises';
 import path from 'path';
 import { replaceAllLiteral } from '../../../../../shared/replace-text';
+import { isMarkdownFile } from '../../../../../shared/paths';
 import { realpathInsideRoot } from '../../../../../shared/vault-guard';
 
 const IGNORE_DIRS = ['Google-Drive', 'node_modules'];
@@ -23,7 +24,7 @@ async function listFilesRecursive(dir: string, base?: string): Promise<string[]>
     if (entry.isDirectory()) {
       const sub = await listFilesRecursive(fullPath, root);
       files.push(...sub);
-    } else if (entry.isFile() && entry.name.endsWith('.md')) {
+    } else if (entry.isFile() && isMarkdownFile(entry.name)) {
       files.push(path.relative(root, fullPath));
     }
   }
