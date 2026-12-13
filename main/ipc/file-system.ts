@@ -1,5 +1,6 @@
 import fs from 'fs/promises';
 import path from 'path';
+import { isMarkdownFile } from '../../shared/paths';
 import { realpathInsideRoot } from '../../shared/vault-guard';
 import { normalizeRelativePath } from './path-utils';
 
@@ -33,7 +34,7 @@ export async function listFiles(): Promise<string[]> {
       const fullPath = path.join(dir, entry.name);
       if (entry.isDirectory()) {
         await walk(fullPath);
-      } else if (entry.isFile() && entry.name.endsWith('.md')) {
+      } else if (entry.isFile() && isMarkdownFile(entry.name)) {
         files.push(normalizeRelativePath(path.relative(vaultRoot, fullPath)));
       }
     }

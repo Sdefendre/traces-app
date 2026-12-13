@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { mock } from 'node:test';
 
 const require = createRequire(import.meta.url);
 const { setVaultRoot } = require('../main/dist/main/ipc/file-system.js');
@@ -18,16 +19,34 @@ function expect(condition, label) {
 
 function writeFakeCli(dir, name, body) {
   const filePath = path.join(dir, name);
-  fs.writeFileSync(filePath, `#!/usr/bin/env bash\n${body}\n`);
+  fs.writeFileSync(filePath, `#!/bin/bash\n${body}\n`);
   fs.chmodSync(filePath, 0o755);
 }
 
-const vault = fs.mkdtempSync(path.join(os.tmpdir(), 'traces-byo-vault-'));
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'traces-byo-'));
+process.on('exit', () => fs.rmSync(root, { recursive: true, force: true }));
+const vault = path.join(root, 'vault');
+const binDir = path.join(root, 'bin');
+fs.mkdirSync(vault);
+fs.mkdirSync(binDir);
 setVaultRoot(vault);
 
-const missing = await getByoAgentStatus('codex');
-expect(!missing.installed && !missing.signedIn, 'codex missing in this environment');
-expect(missing.detail.includes('not found'), 'missing detail names the gap');
+// The runtime tries a login shell and fixed install locations before PATH.
+// Keep all three lookups inside the fixture, even on a signed-in developer machine.
+process.env.SHELL = '/usr/bin/false';
+process.env.PATH = binDir;
+delete process.env.BASH_ENV;
+const accessSync = fs.accessSync;
+mock.method(fs, 'accessSync', (file, mode) => {
+  if (path.dirname(file) !== binDir) throw new Error('Outside the fake CLI directory');
+  return accessSync(file, mode);
+});
+
+for (const id of ['codex', 'claude', 'grok-cli']) {
+  const missing = await getByoAgentStatus(id);
+  expect(!missing.installed && !missing.signedIn, `${id} missing in empty fixture`);
+  expect(missing.detail.includes('not found'), 'missing detail names the gap');
+}
 
 try {
   await handleChat({
@@ -43,9 +62,6 @@ try {
 const login = await startByoAgentLogin('grok-cli');
 expect(!login.started, 'login does not start without grok');
 expect(login.detail.includes('will not fall back'), 'login fail-closed copy');
-
-const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'traces-byo-bin-'));
-process.env.PATH = `${binDir}${path.delimiter}${process.env.PATH ?? ''}`;
 
 writeFakeCli(
   binDir,
@@ -101,7 +117,7 @@ exit 1
 
 const signedIn = await getByoAgentStatus('codex');
 expect(signedIn.installed && signedIn.signedIn, 'fake codex reports signed in');
-expect(signedIn.resolvedPath.includes(binDir), 'resolved the fake binary');
+expect(signedIn.resolvedPath === path.join(binDir, 'codex'), 'resolved the fake binary');
 
 const loggedOut = await getByoAgentStatus('claude');
 expect(loggedOut.installed && !loggedOut.signedIn, 'fake claude reports logged out');
