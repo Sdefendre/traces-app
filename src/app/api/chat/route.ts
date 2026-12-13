@@ -4,6 +4,7 @@ import path from 'path';
 import type { LanguageModel } from 'ai';
 import { isByoAgentId } from '../../../../shared/byo-agents';
 import { createVaultToolExecutor } from '../../../../shared/chat-vault-tools';
+import { isMarkdownFile } from '../../../../shared/paths';
 import { realpathInsideRoot } from '../../../../shared/vault-guard';
 import { streamChatWithModel } from '../../../../shared/ai-chat';
 import {
@@ -49,7 +50,7 @@ async function listFilesRecursive(dir: string, base?: string): Promise<string[]>
     if (entry.isDirectory()) {
       const sub = await listFilesRecursive(fullPath, root);
       files.push(...sub);
-    } else if (entry.isFile() && entry.name.endsWith('.md')) {
+    } else if (entry.isFile() && isMarkdownFile(entry.name)) {
       files.push(path.relative(root, fullPath));
     }
   }

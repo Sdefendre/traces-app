@@ -1,6 +1,7 @@
 import type { BrowserWindow } from 'electron';
 import path from 'path';
 import { watch, FSWatcher } from 'chokidar';
+import { isMarkdownFile } from '../../shared/paths';
 import { listFiles, readFile, IGNORE_DIRS } from './file-system';
 import { parseVault } from './vault-parser';
 import { toRelativeVaultPath } from './path-utils';
@@ -202,7 +203,7 @@ export async function startVaultWatcher(
   const handleChange = (eventType: 'add' | 'change' | 'unlink', filePath: string) => {
     if (!isCurrent(gen)) return;
     const win = getWindow();
-    if (!win || win.isDestroyed() || !filePath.endsWith('.md')) return;
+    if (!win || win.isDestroyed() || !isMarkdownFile(filePath)) return;
 
     const relative = toRelativeVaultPath(resolvedRoot, filePath);
     win.webContents.send('vault:fileChange', eventType, relative);

@@ -83,6 +83,8 @@ async function main() {
   const rapidBase = await fs.mkdtemp(path.join(os.tmpdir(), 'traces-watcher-rapid-'));
   try {
     await fs.writeFile(path.join(rapidBase, 'Target.md'), '# Target\n', 'utf8');
+    await fs.writeFile(path.join(rapidBase, 'Guide.MD'), '# Guide\n');
+    await fs.writeFile(path.join(rapidBase, 'Skip.md.bak'), '# Backup\n');
     setVaultRoot(rapidBase);
     resetVaultFileCache();
 
@@ -99,6 +101,8 @@ async function main() {
     } as unknown as import('electron').BrowserWindow;
 
     await startVaultWatcher(rapidBase, () => fakeWin);
+    const initial = latestGraph as GraphData | null;
+    assert.deepEqual(initial?.nodes.map((node) => node.id), ['Guide.MD', 'Target.md']);
     // Give chokidar a moment to finish initial watch setup on macOS/Linux.
     await new Promise((resolve) => setTimeout(resolve, 250));
 
@@ -107,6 +111,7 @@ async function main() {
     // Immediately edit within the 400ms debounce window.
     await new Promise((resolve) => setTimeout(resolve, 50));
     await fs.writeFile(newNotePath, '# Rapid\nLinks to [[Target]].\n', 'utf8');
+    await fs.writeFile(path.join(rapidBase, 'Later.Md'), 'See [[Guide]]');
 
     const deadline = Date.now() + 6000;
     while (Date.now() < deadline) {
@@ -119,12 +124,15 @@ async function main() {
             ((e.source === 'Rapid.md' && e.target === 'Target.md') ||
               (e.source === 'Target.md' && e.target === 'Rapid.md'))
         ) ?? false;
-      if (hasRapidNode && hasWikiLink) break;
+      if (hasRapidNode && hasWikiLink && graph?.nodes.some((n) => n.id === 'Later.Md')) break;
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
 
     const finalGraph = latestGraph as GraphData | null;
     assert.ok(finalGraph, 'expected a graphUpdate payload');
+    assert.ok(finalGraph.edges.some((edge) =>
+      edge.type === 'wiki-link' && edge.source === 'Later.Md' && edge.target === 'Guide.MD'
+    ), 'new mixed-case note links to the original uppercase file');
     assert.ok(
       finalGraph.nodes.some((n) => n.id === 'Rapid.md'),
       'newly created note edited within 400ms must appear in graph nodes',
