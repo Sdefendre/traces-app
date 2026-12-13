@@ -4,13 +4,14 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SCRATCH="${SCRATCH:-${TMPDIR:-/tmp}/traces-verify}"
 cd "$ROOT"
+source "$ROOT/.cursor/skills/verify-traces/helpers/common.sh"
+if port_in_use "$DEFAULT_NEXT_PORT"; then
+  die "port $DEFAULT_NEXT_PORT is already taken. Stop the existing server before verifying."
+fi
 mkdir -p "$SCRATCH"
 rm -f "$SCRATCH"/tsc.log "$SCRATCH"/tsc2.log "$SCRATCH"/build.log "$SCRATCH"/build2.log \
   "$SCRATCH"/logic.log "$SCRATCH"/launch.log "$SCRATCH"/launch-full.log \
   "$SCRATCH"/editor-store.log "$SCRATCH"/editor-store2.log "$SCRATCH"/checks.log
-
-lsof -ti:3333 | xargs kill -9 2>/dev/null || true
-pkill -f "scripts/dev.mjs" 2>/dev/null || true
 
 run_tsc() {
   local out="$1"
@@ -37,15 +38,22 @@ pnpm build:electron 2>&1 | tee -a "$SCRATCH/build2.log"
 node scripts/verify-logic.mjs 2>&1 | tee "$SCRATCH/logic.log"
 node scripts/verify-byo-runtime.mjs 2>&1 | tee "$SCRATCH/byo-runtime.log"
 
-# Step 3 (plan): launch — capture startup only (no wait-on HEAD flood)
-lsof -ti:3333 | xargs kill -9 2>/dev/null || true
-pnpm dev > "$SCRATCH/launch-full.log" 2>&1 &
-DEVPID=$!
-sleep 10
-kill "$DEVPID" 2>/dev/null || true
-pkill -f "scripts/dev.mjs" 2>/dev/null || true
-pkill -f "next dev -p 3333" 2>/dev/null || true
-head -12 "$SCRATCH/launch-full.log" | tee "$SCRATCH/launch.log"
+# Step 3: launch in a private vault and stop only this run's process groups.
+(
+  TRACES_VERIFY_RUN="$(mktemp -d /tmp/traces-verify-XXXXXXXX)"
+  export TRACES_VERIFY_RUN TRACES_VERIFY_EVIDENCE_ROOT="$SCRATCH"
+  cleanup_launch() {
+    if [ -f "$TRACES_VERIFY_RUN/state.json" ]; then
+      "$HELPERS_DIR/cleanup.sh"
+    else
+      # launch.sh stops its own children if startup fails before recording state.
+      rm -rf "$TRACES_VERIFY_RUN"
+    fi
+  }
+  trap cleanup_launch EXIT
+  "$HELPERS_DIR/launch.sh" 2>&1 | tee "$SCRATCH/launch-full.log"
+  "$HELPERS_DIR/doctor.sh" 2>&1 | tee "$SCRATCH/launch.log"
+)
 
 # Step 4 (plan): editor store — run twice for consistency
 pnpm verify:editor 2>&1 | tee "$SCRATCH/editor-store.log"
