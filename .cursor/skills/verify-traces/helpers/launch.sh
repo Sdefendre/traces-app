@@ -116,7 +116,6 @@ start_detached env -u ELECTRON_RUN_AS_NODE "${ELECTRON_ENV[@]}" \
   --remote-debugging-port="$CDP_PORT" \
   --remote-allow-origins="*" \
   --no-sandbox \
-  --disable-gpu \
   --disable-dev-shm-usage >"$ELECTRON_LOG" 2>&1
 ELECTRON_PID=$STARTED_PID
 ELECTRON_PGID=$STARTED_PGID
