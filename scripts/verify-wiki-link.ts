@@ -4,10 +4,17 @@
  */
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
 import path from 'node:path';
+import { parseVault } from '../main/ipc/vault-parser';
 import { parseWikiLink, applyWikiLinks } from '../src/lib/wiki-link';
-import { resolveNotePath } from '../src/lib/webmcp-notes';
-import { resolveWikiLink as resolveWikiLinkPath, sanitizeNoteTitle } from '../src/lib/wiki-links';
+import { matchNotePaths, resolveNotePath } from '../src/lib/webmcp-notes';
+import {
+  resolveWikiLink as resolveWikiLinkPath,
+  resolveWikiLinkTarget,
+  sanitizeNoteTitle,
+  wikiLinkNoteName,
+} from '../src/lib/wiki-links';
 
 function repoRoot(start: string): string {
   let dir = start;
@@ -153,4 +160,113 @@ const widgetSource = readFileSync(
 );
 assert.match(widgetSource, /is-unresolved/, 'Editor widget must mark unresolved links');
 
-console.log('wiki-link verification passed');
+async function verifyRootDuplicates() {
+  const paths = ['Index.md', 'Projects/Index.md', 'Unique.md'];
+  for (const ordered of [paths, [...paths].reverse()]) {
+    const candidates = ordered.filter((file) => file.endsWith('Index.md'));
+    assert.deepEqual(resolveNotePath(ordered, 'index'), { path: null, candidates });
+    assert.deepEqual(resolveWikiLinkTarget(ordered, 'Index|overview'), { path: null, candidates });
+    assert.deepEqual(resolveNotePath(ordered, '/Index'), { path: 'Index.md', candidates: ['Index.md'] });
+    assert.equal(resolveWikiLinkTarget(ordered, 'Index.md').path, 'Index.md');
+    assert.equal(resolveWikiLinkTarget(ordered, './Index').path, 'Index.md');
+    assert.equal(resolveWikiLinkTarget(ordered, 'Projects/Index').path, 'Projects/Index.md');
+    assert.equal(resolveWikiLinkTarget(ordered, 'Unique').path, 'Unique.md');
+  }
+
+  const notes = new Map([
+    ['Index.md', ''],
+    ['Projects/Index.md', ''],
+    ['Ambiguous.md', '[[index|overview]]'],
+    ['Root.md', '[[./Index]]'],
+    ['Explicit.md', '[[Index.md]]'],
+    ['Nested.md', '[[Projects/Index]]'],
+  ]);
+  const graph = await parseVault('unused', [...notes.keys()], notes);
+  assert.deepEqual(
+    graph.edges.filter((edge) => edge.type === 'wiki-link').map(({ source, target }) => [source, target]),
+    [['Root.md', 'Index.md'], ['Explicit.md', 'Index.md'], ['Nested.md', 'Projects/Index.md']],
+    'only explicit references may choose among duplicate names',
+  );
+}
+
+const nestedOnly = ['Projects/Index.md', 'Alpha.md'];
+const withRoot = [...nestedOnly, 'Index.md'];
+const prefixedCases = [
+  { target: './Index', files: nestedOnly, expected: 'Projects/Index.md' },
+  { target: './Index', files: withRoot, expected: 'Index.md' },
+  { target: './Index', files: [...ambiguous, 'Alpha.md'], expected: null },
+  { target: '/Index', files: withRoot, expected: 'Index.md' },
+  { target: '\\Index', files: withRoot, expected: 'Index.md' },
+];
+
+async function verifyPrefixedLinks() {
+  for (const { target, files, expected } of prefixedCases) {
+    assert.deepEqual(resolveWikiLinkTarget(files, target), {
+      path: expected,
+      candidates: expected ? [expected] : ambiguous,
+    });
+    const notes = new Map(files.map((file) => [file, file === 'Alpha.md' ? `[[${target}]]` : '']));
+    const graph = await parseVault('unused', files, notes);
+    assert.deepEqual(
+      graph.edges.filter((edge) => edge.type === 'wiki-link').map((edge) => edge.target),
+      expected ? [expected] : [],
+    );
+  }
+
+  const query = wikiLinkNoteName('./Index|overview');
+  assert.equal(query, 'Index');
+  assert.deepEqual(matchNotePaths(ambiguous, query).map((file) => file.path), ambiguous);
+  assert.equal(wikiLinkNoteName('Verify Beta'), 'Verify Beta');
+  assert.equal(sanitizeNoteTitle('./Missing|label'), 'Missing');
+  assert.deepEqual(resolveWikiLinkTarget(nestedOnly, './Other/Index'), { path: null, candidates: [] });
+}
+
+async function verifyOpenNote() {
+  // Load the real renderer stores and registered tool in Node, without an Electron bridge.
+  const hooks = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      const id = specifier.startsWith('@/') ? path.join(__dirname, '../src', specifier.slice(2)) : specifier;
+      return nextResolve(id, context);
+    },
+  });
+  const tools = new Map<string, WebMCP.ModelContextTool>();
+  const modelContext = { registerTool: (tool: WebMCP.ModelContextTool) => tools.set(tool.name, tool) };
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { modelContext } });
+  let unregister: (() => void) | undefined;
+  try {
+    const { registerTracesAppWebMcp } = await import('../src/lib/webmcp');
+    const { useVaultStore } = await import('../src/stores/vault-store');
+    const { useEditorStore } = await import('../src/stores/editor-store');
+    unregister = registerTracesAppWebMcp();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const openNote = tools.get('open-note');
+    assert.ok(openNote);
+    const options = { signal: new AbortController().signal };
+    for (const { target, files, expected } of prefixedCases) {
+      useEditorStore.getState().clearTabs();
+      useVaultStore.setState({ files, activeFile: null });
+      const result = await openNote.execute({ path: target }, options);
+      if (expected) {
+        assert.deepEqual(result, { opened: true, path: expected });
+      } else {
+        assert.deepEqual(result, {
+          opened: false,
+          path: target,
+          candidates: ambiguous,
+          reason: 'Several notes share that name. Pass a full vault-relative path.',
+        });
+      }
+      assert.equal(useVaultStore.getState().activeFile, expected);
+      assert.equal(useEditorStore.getState().getActiveTab()?.path ?? null, expected);
+    }
+  } finally {
+    unregister?.();
+    Reflect.deleteProperty(globalThis, 'document');
+    hooks.deregister();
+  }
+}
+
+verifyRootDuplicates()
+  .then(verifyOpenNote)
+  .then(verifyPrefixedLinks)
+  .then(() => console.log('wiki-link verification passed'));

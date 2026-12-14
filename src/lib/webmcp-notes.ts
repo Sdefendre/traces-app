@@ -1,4 +1,4 @@
-import { basenameWithoutExt, normalizeRelativePath } from './paths';
+import { basenameWithoutExt, normalizeRelativePath, parseNoteTarget } from './paths';
 
 export interface NotePathMatch {
   path: string;
@@ -32,29 +32,24 @@ export function matchNotePaths(files: string[], query: string): NotePathMatch[] 
  * Ambiguous names are not opened.
  */
 export function resolveNotePath(files: string[], requested: string): ResolvedNotePath {
-  const normalized = normalizeRelativePath(requested.trim()).replace(/^(?:\.\/)+/, '');
+  const { path: normalized, withExt, preferExact } = parseNoteTarget(requested);
   if (!normalized) return { path: null, candidates: [] };
 
   const normalizedFiles = files.map((filePath) => normalizeRelativePath(filePath));
-  const lowerRequested = normalized.toLowerCase();
-  const hasMdExt = lowerRequested.endsWith('.md');
-  const withExt = hasMdExt ? normalized : `${normalized}.md`;
-  const lowerWithExt = withExt.toLowerCase();
 
-  const exact =
-    normalizedFiles.find(
-      (filePath) => filePath === normalized || (!hasMdExt && filePath === withExt)
-    ) ??
-    normalizedFiles.find((filePath) => {
-      const lower = filePath.toLowerCase();
-      return lower === lowerRequested || lower === lowerWithExt;
-    });
-  if (exact) return { path: exact, candidates: [exact] };
-
-  // An explicit folder path (e.g. "Projects/Overview" or "WrongFolder/Unique")
-  // must not silently fall back to an unrelated note sharing the basename.
-  if (normalized.includes('/')) {
-    return { path: null, candidates: [] };
+  // A bare name must consider every folder, even if one match is at the root.
+  // Use ./Index or Index.md to choose the root note explicitly.
+  if (preferExact) {
+    const lowerRequested = normalized.toLowerCase();
+    const lowerWithExt = withExt.toLowerCase();
+    const exact =
+      normalizedFiles.find((filePath) => filePath === normalized || filePath === withExt) ??
+      normalizedFiles.find((filePath) => {
+        const lower = filePath.toLowerCase();
+        return lower === lowerRequested || lower === lowerWithExt;
+      });
+    if (exact) return { path: exact, candidates: [exact] };
+    if (normalized.includes('/')) return { path: null, candidates: [] };
   }
 
   const requestedName = basenameWithoutExt(normalized).toLowerCase();

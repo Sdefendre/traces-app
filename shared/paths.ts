@@ -8,6 +8,19 @@ export function isMarkdownFile(filePath: string): boolean {
   return /\.md$/i.test(filePath);
 }
 
+/** ./Index prefers the root, but the prefix alone doesn't restrict basename lookup. */
+export function parseNoteTarget(target: string) {
+  const input = normalizeRelativePath(target.trim());
+  const path = input.replace(/^(?:\.\/)+/, '');
+  const hasMdExt = path.toLowerCase().endsWith('.md');
+  return {
+    path,
+    withExt: hasMdExt ? path : `${path}.md`,
+    // Normalization strips leading separators, but /Index still requests the root note.
+    preferExact: /[/\\]/.test(target) || hasMdExt,
+  };
+}
+
 export function basenameWithoutExt(filePath: string): string {
   const normalized = normalizeRelativePath(filePath);
   const name = normalized.split('/').pop() || normalized;
