@@ -16,7 +16,8 @@ export function parseNoteTarget(target: string) {
   return {
     path,
     withExt: hasMdExt ? path : `${path}.md`,
-    preferExact: input.includes('/') || hasMdExt,
+    // Normalization strips leading separators, but /Index still requests the root note.
+    preferExact: /[/\\]/.test(target) || hasMdExt,
   };
 }
 

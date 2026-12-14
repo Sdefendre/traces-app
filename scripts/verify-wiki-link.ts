@@ -166,6 +166,7 @@ async function verifyRootDuplicates() {
     const candidates = ordered.filter((file) => file.endsWith('Index.md'));
     assert.deepEqual(resolveNotePath(ordered, 'index'), { path: null, candidates });
     assert.deepEqual(resolveWikiLinkTarget(ordered, 'Index|overview'), { path: null, candidates });
+    assert.deepEqual(resolveNotePath(ordered, '/Index'), { path: 'Index.md', candidates: ['Index.md'] });
     assert.equal(resolveWikiLinkTarget(ordered, 'Index.md').path, 'Index.md');
     assert.equal(resolveWikiLinkTarget(ordered, './Index').path, 'Index.md');
     assert.equal(resolveWikiLinkTarget(ordered, 'Projects/Index').path, 'Projects/Index.md');
@@ -189,19 +190,22 @@ async function verifyRootDuplicates() {
 }
 
 const nestedOnly = ['Projects/Index.md', 'Alpha.md'];
+const withRoot = [...nestedOnly, 'Index.md'];
 const prefixedCases = [
-  { files: nestedOnly, expected: 'Projects/Index.md' },
-  { files: [...nestedOnly, 'Index.md'], expected: 'Index.md' },
-  { files: [...ambiguous, 'Alpha.md'], expected: null },
+  { target: './Index', files: nestedOnly, expected: 'Projects/Index.md' },
+  { target: './Index', files: withRoot, expected: 'Index.md' },
+  { target: './Index', files: [...ambiguous, 'Alpha.md'], expected: null },
+  { target: '/Index', files: withRoot, expected: 'Index.md' },
+  { target: '\\Index', files: withRoot, expected: 'Index.md' },
 ];
 
 async function verifyPrefixedLinks() {
-  for (const { files, expected } of prefixedCases) {
-    assert.deepEqual(resolveWikiLinkTarget(files, './Index'), {
+  for (const { target, files, expected } of prefixedCases) {
+    assert.deepEqual(resolveWikiLinkTarget(files, target), {
       path: expected,
       candidates: expected ? [expected] : ambiguous,
     });
-    const notes = new Map(files.map((file) => [file, file === 'Alpha.md' ? '[[./Index]]' : '']));
+    const notes = new Map(files.map((file) => [file, file === 'Alpha.md' ? `[[${target}]]` : '']));
     const graph = await parseVault('unused', files, notes);
     assert.deepEqual(
       graph.edges.filter((edge) => edge.type === 'wiki-link').map((edge) => edge.target),
@@ -238,16 +242,16 @@ async function verifyOpenNote() {
     const openNote = tools.get('open-note');
     assert.ok(openNote);
     const options = { signal: new AbortController().signal };
-    for (const { files, expected } of prefixedCases) {
+    for (const { target, files, expected } of prefixedCases) {
       useEditorStore.getState().clearTabs();
       useVaultStore.setState({ files, activeFile: null });
-      const result = await openNote.execute({ path: './Index' }, options);
+      const result = await openNote.execute({ path: target }, options);
       if (expected) {
         assert.deepEqual(result, { opened: true, path: expected });
       } else {
         assert.deepEqual(result, {
           opened: false,
-          path: './Index',
+          path: target,
           candidates: ambiguous,
           reason: 'Several notes share that name. Pass a full vault-relative path.',
         });
