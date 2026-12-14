@@ -15,7 +15,7 @@ Search filters the Files tree by a case-insensitive substring of the vault-relat
 
 - Click the `Search...` field at the top of Files.
 - Press Control+F (Command+F on macOS).
-- A WebMCP `search-notes` tool, when the browser exposes `document.modelContext`, fills the same box. It returns matching paths only, never note bodies.
+- A WebMCP `search-notes` tool, when the browser exposes `document.modelContext` or `navigator.modelContext`, fills the same box. It returns matching paths only, never note bodies.
 - Clicking a wiki-link that matches several notes also fills this box. That path is proven in [notes-editor.md](./notes-editor.md), not here.
 
 ## Driving it with verify-traces
@@ -30,7 +30,7 @@ Preconditions:
 - **Shortcut focus.** With Files expanded, click `.cm-content` or the graph so the box loses focus, then run `node helpers/drive.mjs shortcut --key f`. `document.activeElement.placeholder` is `Search...`.
 - **Shortcut while collapsed.** Run `node helpers/drive.mjs click --title "Collapse sidebar"`, then `node helpers/drive.mjs shortcut --key f`. Files expands (`Expand sidebar` is gone) and `document.activeElement.placeholder` is `Search...`. Do not pre-expand Files, or the recipe proves nothing about the collapsed state.
 - **Title match.** Run `node helpers/drive.mjs fill --placeholder "Search..." --value "alpha"`. Snapshot `filesText` includes `Verify Alpha` and does not include `Verify Beta`. Note count at the bottom still reports the full vault size. Filtering is visual only.
-- **Path match.** Clear the box, then fill `beta`. `filesText` keeps `Verify Beta` and drops `Verify Alpha`.
+- **Second match / path match.** Clear the box, then fill `beta`: `filesText` keeps `Verify Beta` and drops `Verify Alpha`. To prove folder-path matching (not just root filenames), seed a subfolder note (such as `Verify Sub/Verify Index.md`) and fill `verify sub`: the folder auto-expands and stays visible while root seeds drop.
 - **Empty.** Fill `volcano`. `filesText` reads `No notes match “volcano”` followed by `Clear search`, with no `Verify Alpha` or `Verify Beta` rows. The `{n} notes` footer still shows the real count.
 - **Clear.** Run `node helpers/drive.mjs fill --placeholder "Search..." --value ""`, or `node helpers/drive.mjs click --text "Clear search"` from the empty state. Both seeded names return in `filesText` and the input value is empty.
 - **Open a result.** With `alpha` in the box, run `node helpers/drive.mjs click --text "Verify Alpha"`. The click reports a `SPAN` inside Files, `.cm-content` appears, and its first line is `# Verify Alpha`.
@@ -47,5 +47,6 @@ Module support, not a substitute: `pnpm verify:webmcp` covers `matchNotePaths` a
 - The footer `{n} notes` is the unfiltered vault length. Do not assert it against the visible row count.
 - Control+F is a custom AppShell handler (`preventDefault` + `traces:focus-search`). Files search still focuses when the editor has focus because that listener is on `window`. CodeMirror also installs `searchKeymap`, so the in-editor find panel can open at the same time (Files box focused and `.cm-search` visible). Seen live on Linux 2026-10-05, 2026-10-19, 2026-11-09, and 2026-11-23. `drive.mjs shortcut` sends Control, which is CodeMirror's Mod on Linux but not on macOS; there the real chord is Command, Control opens only Files search, and the harness cannot reproduce the dual panel. That is a product gap; do not treat the CodeMirror panel as Files search proof, and do not edit this map to say Control+F is meant to open both.
 - Fixed at `8947eb0` (2026-11-23): `AppShell` handles `traces:focus-search` and `traces:new-note` and calls `requestFocusSearch` / `requestNewNote`, which expand Files and record the intent for the FileTree to consume. Both shortcuts work while Files is collapsed. Verified live 2026-11-30. Do not re-report the old no-op, and do not pre-expand Files before testing the collapsed case.
-- WebMCP `search-notes` is absent in ordinary Electron and Chrome. Missing `document.modelContext` is expected. Do not fail the feature for that.
+- WebMCP `search-notes` is absent in ordinary Electron and Chrome. Missing `document.modelContext` / `navigator.modelContext` is expected. Do not fail the feature for that.
+- `Control+F` / `Command+F` is suppressed while Settings is open or Graph is fullscreen. Close Settings and exit fullscreen before driving the shortcut.
 - Do not read note bodies out of the vault to "confirm" search. Confirm the visible tree.
