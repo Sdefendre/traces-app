@@ -71,7 +71,7 @@ Doctor fails unless all of these are true:
 
 If doctor fails, do not drive. Cleanup the run you started, then launch again. Do not attach to a `pnpm dev` window that used the real home.
 
-Logic scripts in `scripts/verify-*.mjs` and `scripts/verify-*.ts` do not prove the window. Run them when the change is in that module. They are listed under Helpers. `scripts/run-verification.sh` (`pnpm verify:all`) kills port 3333 by `lsof` and `pkill -f scripts/dev.mjs`. Do not use that script as verification cleanup.
+Logic scripts in `scripts/verify-*.mjs` and `scripts/verify-*.ts` do not prove the window. Run them when the change is in that module. They are listed under Helpers. Since `f4e67e5`, `scripts/run-verification.sh` (`pnpm verify:all`) refuses a taken port 3333 and launches/cleans up via this skill's helpers in a private vault, but it runs a full build/test pipeline rather than feature drives; still use `helpers/cleanup.sh` for verification cleanup.
 
 ## Drive
 
@@ -120,7 +120,7 @@ Stable handles from this repo, not coordinates:
 | Settings nav | visible text `AI & Models`, `Editor`, `Graph`, `General` |
 | Chat heading | `Chat`, empty-state `TracesAI` |
 | Chat compose | placeholder `Message your Traces...` |
-| File tree row | visible name without `.md` |
+| File tree row | visible name without `.md` (extension matched case-insensitively since `d7920ea`) |
 | Note count | `{n} notes` at the bottom of Files |
 | Vault label | folder name, `Traces Notes` in an isolated launch |
 
@@ -229,7 +229,7 @@ node helpers/drive.mjs vault-path
 node helpers/drive.mjs read-vault --rel "Verify Alpha.md"
 node helpers/drive.mjs eval --js 'document.title'
 
-helpers/pages-check.sh "$TRACES_VERIFY_EVIDENCE"
+helpers/pages-check.sh "$TRACES_VERIFY_EVIDENCE/pages"
 # curl https://sdefendre.github.io/traces-app/ and assert clone/run copy
 
 helpers/cleanup.sh
@@ -239,10 +239,10 @@ helpers/cleanup.sh
 Repo logic scripts, from the repo root. Run the matching one when you change that code. They use temp dirs. They do not open the window.
 
 ```bash
-pnpm test                   # full unit/module verification suite (includes secret-storage, shooting-star, ts-nocheck)
+pnpm test                   # full unit/module verification suite (includes verify-runner, secret-storage, shooting-star, ts-nocheck)
 pnpm verify:editor          # editor store, tab close, rename, failed save
 pnpm verify:particles       # particle layout and morph math
-pnpm verify:wiki-link       # [[Note|label]] parse, folder paths, and preview
+pnpm verify:wiki-link       # [[Note|label]] parse, root-vs-nested ambiguity, ./ and / disambiguation, and preview
 pnpm verify:webmcp          # marketing tools + in-app path helpers
 pnpm verify:logic           # parseVault + file tree after build:electron
 pnpm verify:byo             # bring-your-own agent argument builders

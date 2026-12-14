@@ -6,8 +6,12 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=common.sh
 source "$SCRIPT_DIR/common.sh"
 
+require_cmd curl
+require_cmd node
+
 URL="${TRACES_PAGES_URL:-https://sdefendre.github.io/traces-app/}"
-OUT_DIR="${1:-${TRACES_VERIFY_EVIDENCE:-$DEFAULT_EVIDENCE_ROOT/pages}}"
+OUT_DIR="${1:-${TRACES_VERIFY_EVIDENCE:+$TRACES_VERIFY_EVIDENCE/pages}}"
+OUT_DIR="${OUT_DIR:-$DEFAULT_EVIDENCE_ROOT/pages}"
 mkdir -p "$OUT_DIR"
 
 BODY="$OUT_DIR/pages.html"
