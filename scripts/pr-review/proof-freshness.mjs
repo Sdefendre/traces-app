@@ -96,7 +96,7 @@ function recaptureHint(headSha) {
  * @param {number} input.pullNumber
  * @param {string} input.owner
  * @param {string} input.repo
- * @param {Array<{filename: string, sha?: string}>} [input.prFiles]  files this PR changes (blob sha at head)
+ * @param {Array<{filename: string, sha?: string, status?: string, previous_filename?: string}>} [input.prFiles]
  * @param {(base: string, head: string) => Promise<{status: string, files: string[]}>} input.compare
  * @param {() => Promise<Array<{number: number, body: string|null}>>} input.listOtherPullBodies
  * @param {(ref: string, path: string) => Promise<string|undefined>} input.getPinnedBlob
@@ -179,7 +179,13 @@ export async function checkProofFreshness(input) {
   // b2) Recycled content: a committed proof image that is a byte copy of a file already at base.
   // An After keeps the full rule and wins a revision:path shared with a Before. A Before may be
   // its own path's base file (updating a proof image), but not a copy of another base file.
-  const changed = new Map(prFiles.map((file) => [file.filename, file.sha]))
+  const changed = new Map()
+  const goneAtHead = new Set()
+  for (const { filename, sha, status, previous_filename } of prFiles) {
+    if (status === 'removed') goneAtHead.add(filename)
+    else changed.set(filename, sha)
+    if (status === 'renamed' && previous_filename) goneAtHead.add(previous_filename)
+  }
   const committed = new Map()
   for (const image of images) {
     if (branchRefs.has(image)) continue
@@ -203,6 +209,15 @@ export async function checkProofFreshness(input) {
       let lookupError
       if (revision === head) {
         sha = changed.get(path)
+        if (!sha && goneAtHead.has(path)) {
+          const problem = `image ${url} points at ${path}, which this PR removed or renamed.`
+          failures.push(
+            kind === 'before'
+              ? `Before ${problem} Pin it to the base commit or recapture it.`
+              : `After ${problem} ${recaptureHint(head)}`
+          )
+          continue
+        }
         if (!sha && kind === 'before') sha = tree.find((entry) => entry.path === path)?.sha
       } else if (kind === 'after') {
         sha = await input.getPinnedBlob(revision, path)

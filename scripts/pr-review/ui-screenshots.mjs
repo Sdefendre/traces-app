@@ -87,7 +87,7 @@ async function main() {
   const prFiles = [];
   for (let page = 1; ; page += 1) {
     const batch = await api(`/pulls/${number}/files?per_page=100&page=${page}`);
-    prFiles.push(...batch.map(({ filename, sha }) => ({ filename, sha })));
+    prFiles.push(...batch.map(({ filename, sha, status, previous_filename }) => ({ filename, sha, status, previous_filename })));
     if (batch.length < 100) break;
   }
   const failures = [checkUiScreenshots(prFiles.map((f) => f.filename), pull.body, owner, repo)].filter(Boolean);
