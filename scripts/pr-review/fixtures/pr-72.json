@@ -1,0 +1,83 @@
+{
+  "_source": "Real Sdefendre/traces-app PR via GitHub API; baseTreeImages trimmed to entries the blob check can match (same blob SHA as a PR file, or a path the body links).",
+  "number": 72,
+  "headSha": "225cb7203ef4bdc90bc5573c016b31f62b81cf63",
+  "body": "## Summary\n\nFollow-up PR resolving all 6 Codex review findings from #66:\n\n1. **P1 — Empty headings infinite loop in Markdown Preview** (`src/components/editor/MarkdownPreview.tsx`)\n   - Changed heading matcher from `/^(#{1,4}) (.+)$/` to `/^(#{1,4}) (.*)$/` so empty headings (`# `, `## `) always advance `i`, plus a defensive fallback in the paragraph loop so the parser can never spin indefinitely.\n2. **P1 — Windows `.cmd` BYO CLI shell injection / broken args** (`main/ipc/byo-agents.ts`)\n   - Removed `shell: true` from `runCommand()` and added `resolveWindowsCmdShim()` to unwrap standard npm/pnpm/yarn `.cmd`/`.bat` shims and invoke `node <script>` or `<target>.exe` directly via `shell: false`. Unrecognized `.cmd` wrappers fail closed rather than passing user prompts through `cmd.exe`.\n3. **P2 — Stale `vaultPath` overwrite on settings saves** (`main/ipc/handlers.ts`)\n   - Treated `vaultPath` as main-process-owned inside `saveSettings()` (`delete merged.vaultPath` and always preserve `existing.vaultPath` written by `persistVaultPath`).\n4. **P2 — Stale in-flight chat completions after `clearChatOnClose`** (`src/stores/chat-store.ts`, `src/components/chat/ChatPanel.tsx`)\n   - Moved `loading` and monotonic `conversationId` lifecycle tracking (`beginRequest`, `applyForConversation`, `finishRequest`) into `useChatStore`, discarding responses/errors from cleared conversations and preventing duplicate sends across panel collapse/reopen.\n5. **P2 — First voice session missing open note context** (`src/components/chat/ChatPanel.tsx`, `src/hooks/useRealtimeVoice.ts`, `src/hooks/useGrokVoice.ts`)\n   - Populated timestamp and active note preview synchronously inside `toggleVoice()` and passed `freshInstructions` into `voiceConnect(freshInstructions)`, plus added `state` to the `session.update` sync `useEffect` in both voice hooks.\n6. **P2 — Empty folders disappearing after Files collapses/reopens** (`main/ipc/file-system.ts`, `main/ipc/handlers.ts`, `main/preload.ts`, `electron.d.ts`, `src/lib/electron-api.ts`, `src/stores/vault-store.ts`, `src/components/sidebar/FileTree.tsx`)\n   - Added `vault:listFolders` IPC and stored `folders` in `useVaultStore` (loaded in `loadVault` and `refreshFiles`) so empty folders persist across sidebar collapse/reopen and restarts.\n\n## Before & After\n\n| Before (`main` before this PR) | After (this PR) |\n| --- | --- |\n| ![Before: EmptyFolder is gone after collapsing and reopening Files, and Heading Test still has its empty heading lines](https://github.com/Sdefendre/traces-app/blob/7da4b826f80c241fa06e20fee511565715b74fd2/docs/evidence/pr66-codex-fixes/before.png?raw=true) | ![After: EmptyFolder survives the same collapse/reopen, and Heading Test previews cleanly](https://github.com/Sdefendre/traces-app/blob/7da4b826f80c241fa06e20fee511565715b74fd2/docs/evidence/pr66-codex-fixes/after.png?raw=true) |\n\nBoth captures are from the same `TRACES-CODEX-VERIFY` vault at a 1440x900 window (2880x1800 Retina pixels), with Chat collapsed, Files open, the graph in the center, and `Heading Test` open on the right.\n\n**Before:** on `main`, `EmptyFolder` was created in the Files tree, then Files was collapsed and reopened, and the folder disappeared. The same note's empty `# ` / `## ` headings make Markdown Preview hang on `main`: the heading matcher never advances, so the preview never paints. The Before frame therefore shows the note in the editor with those empty heading lines.\n\n**After:** `EmptyFolder` remains in the tree after the same collapse/reopen, and `Heading Test` renders `Real Heading` plus its body text cleanly in Markdown Preview.\n\n## Verification\n\n- `pnpm typecheck` — passed\n- `pnpm lint` — passed\n- `pnpm test` — all 13 suites passed (including new regression tests in `verify-byo-agents.ts`, `verify-chat-settings.ts`, and `verify-sidebar-editor.ts`)\n- `pnpm build && pnpm verify:logic` — passed\n- Live Electron check on built `out/index.html`: verified `EmptyFolder` persists after collapsing and expanding Files, and previewing `# \\n## \\n# Real Heading` renders cleanly with 0 errors.\n- Before evidence captured by running `d52f3c48` (pre-PR `main`) against a `TRACES-CODEX-VERIFY` fixture: `EmptyFolder` vanishes after a Files collapse/reopen, and switching `Heading Test` to Preview freezes the renderer (infinite loop, confirmed by the tab no longer answering DOM evaluation or screenshots). The After capture is the same vault and window size.",
+  "prFiles": [
+    {
+      "filename": "docs/evidence/pr66-codex-fixes/after.png",
+      "sha": "3f61508ef2a99eea6adc2f1bd611d88b1715c07c"
+    },
+    {
+      "filename": "electron.d.ts",
+      "sha": "03db226eeec82804a28b76391256b7c60bc7924b"
+    },
+    {
+      "filename": "main/ipc/byo-agents.ts",
+      "sha": "be29c626bef954bb880bee5e4428ff004d7beea9"
+    },
+    {
+      "filename": "main/ipc/file-system.ts",
+      "sha": "55f6db5396da77996086e45043b08237728e1d6a"
+    },
+    {
+      "filename": "main/ipc/handlers.ts",
+      "sha": "f6c2b757e81fcdb001730d07e49091ae17dcee93"
+    },
+    {
+      "filename": "main/preload.ts",
+      "sha": "b20ba2935e3216ad2590477c352e9df3a554a448"
+    },
+    {
+      "filename": "scripts/verify-byo-agents.ts",
+      "sha": "358876eca0e8b9217e7ee74424a8ce2638731268"
+    },
+    {
+      "filename": "scripts/verify-chat-settings.ts",
+      "sha": "e7f8f48aafcbbce30c64100b11ee5332ad755af5"
+    },
+    {
+      "filename": "scripts/verify-sidebar-editor.ts",
+      "sha": "e91eb27ba012d0a8288d1ac64c2bc827ec7f419a"
+    },
+    {
+      "filename": "src/components/chat/ChatPanel.tsx",
+      "sha": "424eaf084764bca4de48e0d4b037bc16a132ce8c"
+    },
+    {
+      "filename": "src/components/editor/MarkdownPreview.tsx",
+      "sha": "ba4cbc6b70805f577a32d6f2d3009da5c6320ae2"
+    },
+    {
+      "filename": "src/components/sidebar/FileTree.tsx",
+      "sha": "c888e41ef84bc9969ef84874f8b3bbbfb90926a2"
+    },
+    {
+      "filename": "src/hooks/useGrokVoice.ts",
+      "sha": "f48d10527cfd379235b3bcdbd7ce5f6ef4d41983"
+    },
+    {
+      "filename": "src/hooks/useRealtimeVoice.ts",
+      "sha": "0750244b6913e6ebe6bbb9affa0c3fe550fb26be"
+    },
+    {
+      "filename": "src/lib/electron-api.ts",
+      "sha": "74720efb9a3925be82ad88ab6fcb83f43d305c2f"
+    },
+    {
+      "filename": "src/stores/chat-store.ts",
+      "sha": "c12a442e062e49b05d399fb4e196fcbbf0345631"
+    },
+    {
+      "filename": "src/stores/vault-store.ts",
+      "sha": "f11f2445fe659cc5c86d2c58537717a961f3dfbc"
+    }
+  ],
+  "compare": {
+    "7da4b826f80c241fa06e20fee511565715b74fd2": {
+      "status": "behind",
+      "files": []
+    }
+  },
+  "baseTreeImages": []
+}

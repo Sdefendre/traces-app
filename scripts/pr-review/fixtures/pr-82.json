@@ -1,0 +1,58 @@
+{
+  "_source": "Real Sdefendre/traces-app PR via GitHub API; baseTreeImages trimmed to entries the blob check can match (same blob SHA as a PR file, or a path the body links).",
+  "number": 82,
+  "headSha": "693a9b29b85b582295424f2581ab1f3b76ac700e",
+  "body": "## Bug and reproduction\n\nCreate `Verify Beta.md` and `Verify Sub/Verify Beta.md`, then click `[[Verify Beta]]` from Verify Alpha’s preview. On `1d86c86`, the root note opened, the search box stayed empty and the graph recorded an unqualified link to that note. The app promises a choice when several notes match.\n\n## Cause and fix\n\nThe editor and WebMCP resolver and the graph parser all tried appending `.md` to a bare name before checking how many notes shared it. Bare names now use all basename matches. A unique name still opens directly. With duplicates, Files shows both matches, WebMCP returns the candidates, and the graph omits the guessed wiki-link. An explicit `./Verify Beta`, `Verify Beta.md` or nested path can still select a particular file.\n\nThe review fix in `54d74cdd` restores the fallback for `[[./Index]]`. If the root note is missing, one nested match opens directly and multiple matches appear in Files under `Index`. A real folder name still restricts lookup to that folder. When no note exists, the editor strips the `./` prefix before creating a file so it cannot turn `Index.md` into the hidden file `.Index.md`.\n\n## Tests\n\n- On `0ce6199e`, `[[/Index]]` returned both `Index.md` and `Projects/Index.md` and lost its graph edge. Main (`39a362f6`) selected `Index.md`. The regression test failed before `693a9b29` and now passes in the editor resolver, registered WebMCP `open-note` tool and graph. The fix checks the original path separators before normalization. Bare `[[Index]]` remains ambiguous.\n- On `da87247a`, the registered WebMCP `open-note` tool returned “No matching note” for `./Index` with only `Projects/Index.md` and `Alpha.md`. The graph also missed the link. The regression now passes for nested-only, root-present and multiple nested matches, including the active editor tab and graph targets.\n- `pnpm verify:wiki-link` failed before the change. It returned only `Index.md` instead of both candidates. Now it passes with both input orders, mixed case, aliases, explicit paths and graph edges.\n- On `693a9b29`, lint, typecheck, all 17 test suites and all 15 individual `verify:*` scripts passed. The `verify:all` steps also passed, including two production builds and the isolated Electron launch and doctor check. The local runner used a scratch copy with shell built-ins to set the launch variables.\n- In isolated Electron, clicking the same preview link left Verify Alpha open, put Verify Beta in Files search and showed both matches. The graph was collapsed in both views. The 390 px view also collapses Notes to show the Files result.\n\nCaptures used the same isolated Electron launcher on both revisions with GPU rendering enabled. Only synthetic notes were used. The existing Before/After images are retained. The leading-slash fix changes no layout or controls. Comparing `0ce6199e` and `693a9b29` for the pictured `[[Verify Beta]]` link confirmed the same two choices, Files query and graph edges at both revisions.\n\n## Electron screenshots\n\n### 1280 × 800\n\n| Before | After |\n| --- | --- |\n| ![Before at 1280](https://github.com/Sdefendre/traces-app/blob/693a9b29b85b582295424f2581ab1f3b76ac700e/docs/evidence/e2e-20261213-ambiguous-links/before-1280.png?raw=true) | ![After at 1280](https://github.com/Sdefendre/traces-app/blob/693a9b29b85b582295424f2581ab1f3b76ac700e/docs/evidence/e2e-20261213-ambiguous-links/after-1280.png?raw=true) |\n\n### 390 × 844\n\n| Before | After |\n| --- | --- |\n| ![Before at 390](https://github.com/Sdefendre/traces-app/blob/693a9b29b85b582295424f2581ab1f3b76ac700e/docs/evidence/e2e-20261213-ambiguous-links/before-390.png?raw=true) | ![After at 390](https://github.com/Sdefendre/traces-app/blob/693a9b29b85b582295424f2581ab1f3b76ac700e/docs/evidence/e2e-20261213-ambiguous-links/after-390.png?raw=true) |",
+  "prFiles": [
+    {
+      "filename": "docs/evidence/e2e-20261213-ambiguous-links/after-1280.png",
+      "sha": "8eaff3d74d79929ef7f8d75c8a559367fcda465d"
+    },
+    {
+      "filename": "docs/evidence/e2e-20261213-ambiguous-links/after-390.png",
+      "sha": "9c92d94d9b8c5059574dc68c94e6a05145fad341"
+    },
+    {
+      "filename": "docs/evidence/e2e-20261213-ambiguous-links/before-1280.png",
+      "sha": "ceed39adfce4038995eafc1b5b7bca6bc68db273"
+    },
+    {
+      "filename": "docs/evidence/e2e-20261213-ambiguous-links/before-390.png",
+      "sha": "60334d65313cfa83457fa90c3f91e9b57efe2230"
+    },
+    {
+      "filename": "main/ipc/vault-parser.ts",
+      "sha": "eae2e98631be5a87e2ca386cb3add65a4c7a71ec"
+    },
+    {
+      "filename": "scripts/verify-wiki-link.ts",
+      "sha": "56a23e88259a5d0d44dd7dc4f4a97257a0028944"
+    },
+    {
+      "filename": "shared/paths.ts",
+      "sha": "ce193b2c3231449b0241c5c56b4ccae88d342742"
+    },
+    {
+      "filename": "src/components/editor/EditorPanel.tsx",
+      "sha": "00b66b3aa1c0c5871e5c646ab94002e8a1634de4"
+    },
+    {
+      "filename": "src/lib/paths.ts",
+      "sha": "3700101eeb730f8152c454caa04d3dd1537ecbf4"
+    },
+    {
+      "filename": "src/lib/webmcp-notes.ts",
+      "sha": "e324686235a8d2a117ba5caad4dbd2d922f83c30"
+    },
+    {
+      "filename": "src/lib/wiki-links.ts",
+      "sha": "51d6a9931ada28472db90d6baca852d01879af37"
+    },
+    {
+      "filename": "tsconfig.verify.json",
+      "sha": "468e7a8312fc20b7954b9173b0864ed35c1e3702"
+    }
+  ],
+  "compare": {},
+  "baseTreeImages": []
+}

@@ -8,6 +8,7 @@ const tests = [
   ...(process.platform === 'win32' ? [] : ['scripts/verify-runner.mjs']),
   'scripts/verify-ts-nocheck.mjs',
   'scripts/verify-shooting-star.mjs',
+  'scripts/verify-proof-freshness.mjs',
   'scripts/.verify-out/scripts/verify-editor-store.js',
   'scripts/.verify-out/scripts/verify-byo-agents.js',
   'scripts/.verify-out/scripts/verify-particle-layout.js',

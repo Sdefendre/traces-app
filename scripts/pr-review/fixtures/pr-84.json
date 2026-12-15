@@ -1,0 +1,59 @@
+{
+  "_source": "Real Sdefendre/traces-app PR via GitHub API; baseTreeImages trimmed to entries the blob check can match (same blob SHA as a PR file, or a path the body links).",
+  "number": 84,
+  "headSha": "0ff890b868b6e799807d627decb525f400d75680",
+  "body": "## Bug and reproduction\n\nOn macOS with Electron 43.8.3, the repository’s isolated desktop launcher reported ready with one canvas, but the two seeded notes and their edge were missing in Galaxy view. The renderer logged `GL_RENDERER = Disabled` and `THREE.WebGLRenderer: Error creating WebGL context`. The packaged app does not set this flag.\n\n## Cause and fix\n\nThe verification helper passed `--disable-gpu` to Electron. Remove that override so Electron can use its normal graphics backend. Keep the isolated profile, scratch vault and process cleanup unchanged.\n\n## Verification\n\n- Added a runnable check to the graph verification instructions. It queries the mounted canvas for a live WebGL2 context with a nonempty drawing buffer. It returned false on `1d86c86` and true after the flag was removed.\n- Opened Fullscreen on the same seeded Galaxy graph in isolated Electron at both sizes. Both nodes and their edge are visible after the fix. Each run was cleaned up.\n- `bash -n .cursor/skills/verify-traces/helpers/launch.sh`, `pnpm lint`, `pnpm typecheck`, `pnpm test` (16 suites), and `pnpm build` passed.\n\nThis affects local verification only. The application renderer and release settings are unchanged.\n\n## Electron screenshots\n\n### 1280 × 800\n\n| Before | After |\n| --- | --- |\n| ![Before at 1280](https://github.com/Sdefendre/traces-app/blob/5ffb9d676b0d6833705b24c4626ad4f641cd9a0c/docs/evidence/e2e-20261213-verify-webgl/before-1280.png?raw=true) | ![After at 1280](https://github.com/Sdefendre/traces-app/blob/5ffb9d676b0d6833705b24c4626ad4f641cd9a0c/docs/evidence/e2e-20261213-verify-webgl/after-1280.png?raw=true) |\n\n### 390 × 844\n\n| Before | After |\n| --- | --- |\n| ![Before at 390](https://github.com/Sdefendre/traces-app/blob/5ffb9d676b0d6833705b24c4626ad4f641cd9a0c/docs/evidence/e2e-20261213-verify-webgl/before-390.png?raw=true) | ![After at 390](https://github.com/Sdefendre/traces-app/blob/5ffb9d676b0d6833705b24c4626ad4f641cd9a0c/docs/evidence/e2e-20261213-verify-webgl/after-390.png?raw=true) |",
+  "prFiles": [
+    {
+      "filename": ".cursor/skills/verify-traces/SKILL.md",
+      "sha": "278aaa91c74ad4501557962732c50c73df9e8879"
+    },
+    {
+      "filename": ".cursor/skills/verify-traces/features/graph.md",
+      "sha": "aa35cfe8c2cd9f2ffb724e7cae239a944f4e9a57"
+    },
+    {
+      "filename": ".cursor/skills/verify-traces/helpers/launch.sh",
+      "sha": "1f3d9c0d70c406f9044f8212f1d1a0a84be58f25"
+    },
+    {
+      "filename": "docs/evidence/e2e-20261213-verify-webgl/after-1280.png",
+      "sha": "a514800a51245d5750b88f03d8f3d4562dbd98d2"
+    },
+    {
+      "filename": "docs/evidence/e2e-20261213-verify-webgl/after-390.png",
+      "sha": "9be02ab221e946a3b1aacea2011f24079751c352"
+    },
+    {
+      "filename": "docs/evidence/e2e-20261213-verify-webgl/before-1280.png",
+      "sha": "988ba61e568d8f283f1e3513ed496a09c0b79180"
+    },
+    {
+      "filename": "docs/evidence/e2e-20261213-verify-webgl/before-390.png",
+      "sha": "afaf932ca9661add9751e2842b13a3a74c5b6aaf"
+    }
+  ],
+  "compare": {
+    "5ffb9d676b0d6833705b24c4626ad4f641cd9a0c": {
+      "status": "ahead",
+      "files": [
+        "docs/evidence/e2e-20261213-markdown-case/after-1280.png",
+        "docs/evidence/e2e-20261213-markdown-case/after-390.png",
+        "docs/evidence/e2e-20261213-markdown-case/before-1280.png",
+        "docs/evidence/e2e-20261213-markdown-case/before-390.png",
+        "main/ipc/file-system.ts",
+        "main/ipc/vault-watcher.ts",
+        "scripts/run-tests.mjs",
+        "scripts/run-verification.sh",
+        "scripts/verify-byo-runtime.mjs",
+        "scripts/verify-chat-providers.ts",
+        "scripts/verify-runner.mjs",
+        "scripts/verify-vault-watcher.ts",
+        "shared/paths.ts",
+        "src/app/api/chat/route.ts",
+        "src/app/api/realtime/tool/route.ts"
+      ]
+    }
+  },
+  "baseTreeImages": []
+}
