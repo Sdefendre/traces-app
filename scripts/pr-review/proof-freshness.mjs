@@ -108,7 +108,17 @@ export async function checkProofFreshness(input) {
   const { images, headSha, owner, repo, prFiles = [], proofPath = DEFAULT_PROOF_PATH } = input
   const head = String(headSha).toLowerCase()
   const failures = []
-  const afters = images.filter((image) => image.kind === 'after')
+  // A branch ref shows whatever the branch holds now, not the commit the label pins.
+  const branchRefs = new Set()
+  for (const image of images) {
+    const ref = githubRef(image.url, owner, repo)?.ref
+    if (ref === undefined || SHA.test(ref)) continue
+    branchRefs.add(image)
+    failures.push(
+      `Image ${image.url} uses branch ref '${ref}' instead of a commit; use a commit-pinned URL (blob/<sha>/... or raw.githubusercontent.com/${owner}/${repo}/<sha>/...). ${recaptureHint(head)}`
+    )
+  }
+  const afters = images.filter((image) => image.kind === 'after' && !branchRefs.has(image))
   if (!afters.length) return { failures }
 
   // a) Pin: every After must be pinned to head, or to an ancestor followed only by proof files.

@@ -95,6 +95,15 @@ failures = await check(`![After](${blob(OLD, 'docs/evidence/after.png')})`, {
 assert.equal(failures.length, 1);
 assert.match(failures[0], /its content matches docs\/evidence\/after\.png/);
 
+// Branch-ref repo image fails even with a text pin; the same image SHA-pinned passes.
+const branchPath = 'docs/qa/after.png';
+const branchFiles = [{ filename: branchPath, sha: 'cafe' }];
+failures = await check(`![After @ a1b2c3d](${blob('main', branchPath)})`, { prFiles: branchFiles });
+assert.equal(failures.length, 1);
+assert.ok(failures[0].includes(`Image ${blob('main', branchPath)} uses branch ref 'main' instead of a commit`));
+assert.ok(failures[0].includes('Recapture the After screenshot at head a1b2c3d'));
+assert.deepEqual(await check(`![After @ a1b2c3d](${blob(HEAD, branchPath)})`, { prFiles: branchFiles }), []);
+
 // Non-UI PR without an After image passes; UI PR missing Before/After still fails.
 assert.deepEqual(await check('No UI here.'), []);
 assert.equal(checkUiScreenshots(['README.md'], '', OWNER, REPO), null);
