@@ -47,10 +47,13 @@ export function findBeforeAfterImages(body, owner, repo) {
     for (const { url, alt, index } of imgs) {
       if (!hosted(url, owner, repo)) continue;
       const column = (row && header?.[line.slice(0, index).split('|').length - 1]) || '';
+      const columnKinds = both(column);
       let ks = both(alt);
-      if (!ks.length) ks = both(column);
+      if (!ks.length) ks = columnKinds;
       if (!ks.length && label) ks = [label];
-      ks.forEach((k) => found.push({ url, kind: k, context: [alt, column, label === k ? labelLine : ''] }));
+      ks.forEach((k) => found.push({
+        url, kind: k, context: [alt, columnKinds.includes(k) ? column : '', label === k ? labelLine : ''],
+      }));
     }
   }
   return found;
@@ -98,7 +101,12 @@ async function main() {
     // Same shapes as DefendreSolutions scripts/pr-review/github.ts fetchCompare / fetchRecentPullBodies / fetchFileBlobSha / fetchTree.
     compare: async (base, head) => {
       const c = await api(`/compare/${base}...${head}`);
-      return { status: c.status, files: (c.files ?? []).map((f) => f.filename) };
+      return {
+        status: c.status,
+        files: (c.files ?? []).flatMap(({ filename, previous_filename }) =>
+          previous_filename ? [filename, previous_filename] : [filename]
+        ),
+      };
     },
     listOtherPullBodies: async () => {
       const pulls = [];

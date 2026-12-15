@@ -121,7 +121,6 @@ export async function checkProofFreshness(input) {
     )
   }
   const afters = images.filter((image) => image.kind === 'after' && !branchRefs.has(image))
-  if (!afters.length) return { failures }
 
   // a) Pin: every After must be pinned to head, or to an ancestor followed only by proof files.
   const verdicts = new Map()
@@ -160,7 +159,9 @@ export async function checkProofFreshness(input) {
   // b1) Recycled URL: the same image already appears in another PR's body.
   const urls = [...new Set(images.map((image) => normalizeImageUrl(image.url)))]
   const urlsInOtherPulls = new Map()
-  for (const pull of await input.listOtherPullBodies()) {
+  // A standalone Before still needs its blob checked below, but no PR history lookup.
+  const otherPulls = afters.length ? await input.listOtherPullBodies() : []
+  for (const pull of otherPulls) {
     if (pull.number === input.pullNumber) continue
     for (const { url } of extractImages(pull.body)) {
       const normalized = normalizeImageUrl(url)
@@ -181,11 +182,15 @@ export async function checkProofFreshness(input) {
   // its own path's base file (updating a proof image), but not a copy of another base file.
   const changed = new Map(prFiles.map((file) => [file.filename, file.sha]))
   const committed = new Map()
-  for (const { url, kind } of images) {
-    const path = repoPathFromUrl(url, owner, repo)
+  for (const image of images) {
+    if (branchRefs.has(image)) continue
+    const { url, kind } = image
+    const hosted = githubRef(url, owner, repo)
+    const path = hosted?.path ?? repoPathFromUrl(url, owner, repo)
     if (!path) continue
-    const pin = pinFromUrl(url)
-    const revision = pin && !head.startsWith(pin) ? pin : head
+    const ref = hosted?.ref
+    const pin = ref && SHA.test(ref) ? ref.toLowerCase() : null
+    const revision = pin && head.startsWith(pin) ? head : pin || ref || head
     const key = `${revision}:${path}`
     if (kind === 'before' && committed.has(key)) continue
     committed.set(key, { path, revision, kind })
@@ -193,8 +198,24 @@ export async function checkProofFreshness(input) {
   if (committed.size) {
     const tree = (await input.getBaseTree()).filter((entry) => entry.type !== 'tree')
     for (const { path, revision, kind } of committed.values()) {
-      const sha = revision === head ? changed.get(path) : await input.getPinnedBlob(revision, path)
-      if (!sha && kind === 'before') continue
+      let sha
+      let lookupError
+      if (revision === head) {
+        sha = changed.get(path)
+        if (!sha && kind === 'before') sha = tree.find((entry) => entry.path === path)?.sha
+      } else {
+        try {
+          sha = await input.getPinnedBlob(revision, path)
+        } catch (error) {
+          if (kind === 'after') throw error
+          lookupError = error
+        }
+      }
+      if (!sha && kind === 'before') {
+        const reason = lookupError?.message || 'Check the path and use a commit-pinned URL.'
+        failures.push(`Could not resolve Before image ${path} at ${revision}. ${reason}`)
+        continue
+      }
       const copy = sha
         ? tree.find((entry) => entry.sha === sha && (kind === 'after' || entry.path !== path))
         : tree.find((entry) => entry.path === path)

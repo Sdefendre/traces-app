@@ -1,5 +1,6 @@
 // Same cases as DefendreSolutions scripts/pr-review/proof-freshness.test.ts, plus real traces-app PRs.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { checkProofFreshness, pinFromText, pinFromUrl } from './pr-review/proof-freshness.mjs';
 import { checkUiScreenshots, findBeforeAfterImages } from './pr-review/ui-screenshots.mjs';
@@ -12,9 +13,11 @@ const blob = (sha, path) => `https://github.com/${OWNER}/${REPO}/blob/${sha}/${p
 const attachment = (id) => `https://github.com/user-attachments/assets/${id}`;
 const fixture = (n) => JSON.parse(readFileSync(new URL(`./pr-review/fixtures/pr-${n}.json`, import.meta.url), 'utf8'));
 
-async function check(body, o = {}) {
+const check = (body, options = {}) => checkImages(findBeforeAfterImages(body, OWNER, REPO), options);
+
+async function checkImages(images, o = {}) {
   return (await checkProofFreshness({
-    images: findBeforeAfterImages(body, OWNER, REPO),
+    images,
     headSha: o.headSha ?? HEAD,
     pullNumber: o.pullNumber ?? 900,
     owner: OWNER,
@@ -105,16 +108,21 @@ assert.deepEqual(await check(`${before}\n![After](${blob(HEAD, page)})`, {
   pinnedBlobs, prFiles: [{ filename: page, sha: 'replacement' }], tree,
 }), []);
 
-// Identical content at a different base path still counts as recycled.
-failures = await check(`${before}\n${after}`, {
-  pinnedBlobs, tree: [...tree, { path: 'docs/qa/other.png', sha: 'original' }],
-});
-assert.equal(failures.length, 1);
-assert.match(failures[0], /its content matches docs\/qa\/other\.png/);
+// Exercise relative paths directly because traces-app only accepts hosted URLs in PR bodies.
+const other = 'docs/qa/other.png';
+for (const url of [blob(OLD, page), blob(HEAD, page), page]) {
+  failures = await checkImages([{ kind: 'before', url }, ...findBeforeAfterImages(after, OWNER, REPO)], {
+    pinnedBlobs, tree: [...tree, { path: other, sha: 'original' }],
+  });
+  assert.equal(failures.length, 1);
+  assert.ok(failures[0].includes(`its content matches ${other}`));
+}
 
 // An After keeps its stricter rules when a Before shares its revision and path.
 for (const ref of [HEAD, 'main']) {
-  failures = await check(`![After](${blob(HEAD, page)})\n![Before](${blob(ref, page)})`, { tree });
+  failures = await check(`![After](${blob(HEAD, page)})\n![Before](${blob(ref, page)})`, {
+    tree, pinnedBlobs: { [`main:${page}`]: 'original' },
+  });
   assert.equal(failures.length, 1);
   assert.match(failures[0], /it was not added by this PR/);
 }
@@ -128,11 +136,48 @@ assert.ok(failures[0].includes(`Image ${blob('main', branchPath)} uses branch re
 assert.ok(failures[0].includes('Recapture the After screenshot at head a1b2c3d'));
 assert.deepEqual(await check(`![After @ a1b2c3d](${blob(HEAD, branchPath)})`, { prFiles: branchFiles }), []);
 
-// A branch-ref Before is allowed with or without a pinned After.
-const branchBefore = `![Before](${blob('main', 'docs/qa/before.png')})`;
-const branchTree = [{ path: 'docs/qa/before.png', sha: 'original' }];
-assert.deepEqual(await check(branchBefore, { tree: branchTree }), []);
-assert.deepEqual(await check(`${branchBefore}\n${after}`, { tree: branchTree }), []);
+// A unique branch-ref Before is allowed in a README PR with or without a pinned After.
+const beforePath = 'docs/qa/before.png';
+const branchBefore = `![Before](${blob('evidence', beforePath)})`;
+const readme = {
+  prFiles: [{ filename: 'README.md', sha: 'updated' }],
+  pinnedBlobs: { [`evidence:${beforePath}`]: 'unique' },
+  tree: [{ path: other, sha: 'original' }],
+};
+assert.deepEqual(await check(branchBefore, readme), []);
+assert.deepEqual(await check(`${branchBefore}\n${after}`, readme), []);
+
+// A branch Before can copy a base image even when it is outside the PR diff.
+const copyPath = 'docs/qa/pr-900/before.png';
+failures = await check(`![Before](${blob('evidence', copyPath)})\n${after}`, {
+  pinnedBlobs: { [`evidence:${copyPath}`]: 'copy' },
+  tree: [{ path: 'docs/qa/pr-850/after.png', sha: 'copy' }],
+});
+assert.equal(failures.length, 1);
+assert.match(failures[0], /its content matches docs\/qa\/pr-850\/after\.png/);
+
+// A Before on main uses its own bytes even when head replaces the file.
+const onMain = `![Before](${blob('main', page)})\n${after}`;
+const replacement = {
+  prFiles: [{ filename: page, sha: 'replacement' }],
+  pinnedBlobs: { [`main:${page}`]: 'original' },
+};
+assert.deepEqual(await check(onMain, { ...replacement, tree: [...tree, { path: other, sha: 'replacement' }] }), []);
+failures = await check(onMain, { ...replacement, tree: [{ path: other, sha: 'original' }] });
+assert.equal(failures.length, 1);
+assert.ok(failures[0].includes(`its content matches ${other}`));
+
+// An unresolved branch fails even without an After.
+failures = await check(`![Before](${blob('feature/one', beforePath)})`);
+assert.equal(failures.length, 1);
+assert.match(failures[0], /could not resolve Before image.*before\.png/i);
+
+// A rejected branch After should not also fail the content check.
+failures = await check(`![After](${blob('main', branchPath)})\n${after}`, {
+  tree: [{ path: branchPath, sha: 'original' }],
+});
+assert.equal(failures.length, 1);
+assert.match(failures[0], /uses branch ref 'main'/);
 
 // An After identified by alt text cannot borrow a Before heading's pin.
 const label = '### Before @ a1b2c3d';
@@ -144,14 +189,56 @@ failures = await check(body);
 assert.equal(failures.length, 1);
 assert.ok(failures[0].includes(`After image ${attachment('bbb')} is not pinned`));
 
+// A Before column cannot pin an After in the same cell.
+failures = await check(`| Before @ a1b2c3d |\n| --- |\n| ![Before](${attachment('aaa')}) ![After](${attachment('bbb')}) |`);
+assert.equal(failures.length, 1);
+assert.ok(failures[0].includes(`After image ${attachment('bbb')} is not pinned`));
+
 // Non-UI PR without an After image passes; UI PR missing Before/After still fails.
 assert.deepEqual(await check('No UI here.'), []);
 assert.equal(checkUiScreenshots(['README.md'], '', OWNER, REPO), null);
 assert.match(checkUiScreenshots(['src/components/layout/AppShell.tsx'], `![After @ a1b2c3d](${attachment('bbb')})`, OWNER, REPO), /missing: Before\)/);
 
-// Real traces-app PRs.
-const real = (pr, body = pr.body) =>
-  check(body, { headSha: pr.headSha, pullNumber: pr.number, compare: pr.compare, prFiles: pr.prFiles, tree: pr.baseTreeImages });
+// Exercise the CLI's GitHub adapters with local responses in an isolated process.
+function inspect(body) {
+  const responses = {
+    '/pulls/900': { body, head: { sha: 'a1b2c3d' }, base: { sha: '1234567' }, labels: [] },
+    '/pulls/900/files': [{ filename: 'src/app/page.tsx' }],
+    '/pulls': [],
+    '/git/trees/1234567': { tree: [] },
+    '/compare/0f1e2d3...a1b2c3d': {
+      status: 'ahead',
+      files: [{ status: 'renamed', filename: 'docs/evidence/old-page.tsx', previous_filename: 'src/app/page.tsx' }],
+    },
+  };
+  const stub = `globalThis.fetch = async (url) => {
+    const path = new URL(url).pathname.slice('/repos/${OWNER}/${REPO}'.length);
+    if (path === '/contents/docs/qa/before.png') return new Response(null, { status: 404 });
+    const replies = ${JSON.stringify(responses)};
+    if (!(path in replies)) throw new Error('Unexpected request for ' + path);
+    return Response.json(replies[path]);
+  };`;
+  const result = spawnSync(process.execPath, [
+    '--import', `data:text/javascript,${encodeURIComponent(stub)}`, 'pr-review/ui-screenshots.mjs',
+  ], {
+    cwd: new URL('.', import.meta.url),
+    env: { GITHUB_REPOSITORY: `${OWNER}/${REPO}`, PR_NUMBER: '900', GITHUB_TOKEN: 'unused' },
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 1, result.stderr);
+  return result.stderr;
+}
+assert.match(inspect(`![Before](${blob('missing', beforePath)})\n${after}`), /could not resolve Before image.*before\.png.*missing.*404/i);
+assert.match(inspect(`![Before](${attachment('aaa')})\n![After @ 0f1e2d3](${attachment('bbb')})`),
+  /has code changes after it \(src\/app\/page\.tsx\)/);
+
+// Real traces-app PRs. Unchanged paths have the same blob at the pin and head.
+function real(pr, body = pr.body) {
+  const pinnedBlobs = Object.fromEntries(Object.entries(pr.compare).flatMap(([pin, diff]) =>
+    pr.prFiles.filter(({ filename }) => !diff.files.includes(filename)).map(({ filename, sha }) => [`${pin}:${filename}`, sha])
+  ));
+  return check(body, { headSha: pr.headSha, pullNumber: pr.number, compare: pr.compare, prFiles: pr.prFiles, pinnedBlobs, tree: pr.baseTreeImages });
+}
 const pr72 = fixture(72);
 failures = await real(pr72);
 assert.ok(failures.length > 0 && failures.every((f) => /pinned to 7da4b82 but head is 225cb72; 7da4b82 is not an ancestor of head/.test(f)));
