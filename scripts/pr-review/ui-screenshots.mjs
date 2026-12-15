@@ -50,7 +50,7 @@ export function findBeforeAfterImages(body, owner, repo) {
       let ks = both(alt);
       if (!ks.length) ks = both(column);
       if (!ks.length && label) ks = [label];
-      ks.forEach((k) => found.push({ url, kind: k, context: [alt, column, label ? labelLine : ''] }));
+      ks.forEach((k) => found.push({ url, kind: k, context: [alt, column, label === k ? labelLine : ''] }));
     }
   }
   return found;

@@ -95,6 +95,30 @@ failures = await check(`![After](${blob(OLD, 'docs/evidence/after.png')})`, {
 assert.equal(failures.length, 1);
 assert.match(failures[0], /its content matches docs\/evidence\/after\.png/);
 
+// A Before can show the base image that the After replaces at the same path.
+const page = 'docs/qa/page.png';
+const before = `![Before](${blob(OLD, page)})`;
+const after = `![After @ a1b2c3d](${attachment('bbb')})`;
+const pinnedBlobs = { [`${OLD}:${page}`]: 'original' };
+const tree = [{ path: page, sha: 'original' }];
+assert.deepEqual(await check(`${before}\n![After](${blob(HEAD, page)})`, {
+  pinnedBlobs, prFiles: [{ filename: page, sha: 'replacement' }], tree,
+}), []);
+
+// Identical content at a different base path still counts as recycled.
+failures = await check(`${before}\n${after}`, {
+  pinnedBlobs, tree: [...tree, { path: 'docs/qa/other.png', sha: 'original' }],
+});
+assert.equal(failures.length, 1);
+assert.match(failures[0], /its content matches docs\/qa\/other\.png/);
+
+// An After keeps its stricter rules when a Before shares its revision and path.
+for (const ref of [HEAD, 'main']) {
+  failures = await check(`![After](${blob(HEAD, page)})\n![Before](${blob(ref, page)})`, { tree });
+  assert.equal(failures.length, 1);
+  assert.match(failures[0], /it was not added by this PR/);
+}
+
 // Branch-ref repo image fails even with a text pin; the same image SHA-pinned passes.
 const branchPath = 'docs/qa/after.png';
 const branchFiles = [{ filename: branchPath, sha: 'cafe' }];
@@ -103,6 +127,22 @@ assert.equal(failures.length, 1);
 assert.ok(failures[0].includes(`Image ${blob('main', branchPath)} uses branch ref 'main' instead of a commit`));
 assert.ok(failures[0].includes('Recapture the After screenshot at head a1b2c3d'));
 assert.deepEqual(await check(`![After @ a1b2c3d](${blob(HEAD, branchPath)})`, { prFiles: branchFiles }), []);
+
+// A branch-ref Before is allowed with or without a pinned After.
+const branchBefore = `![Before](${blob('main', 'docs/qa/before.png')})`;
+const branchTree = [{ path: 'docs/qa/before.png', sha: 'original' }];
+assert.deepEqual(await check(branchBefore, { tree: branchTree }), []);
+assert.deepEqual(await check(`${branchBefore}\n${after}`, { tree: branchTree }), []);
+
+// An After identified by alt text cannot borrow a Before heading's pin.
+const label = '### Before @ a1b2c3d';
+const body = `${label}\n![desktop](${attachment('aaa')})\n![After](${attachment('bbb')})`;
+const [beforeImage, afterImage] = findBeforeAfterImages(body, OWNER, REPO);
+assert.ok(beforeImage.context.includes(label));
+assert.ok(!afterImage.context.includes(label));
+failures = await check(body);
+assert.equal(failures.length, 1);
+assert.ok(failures[0].includes(`After image ${attachment('bbb')} is not pinned`));
 
 // Non-UI PR without an After image passes; UI PR missing Before/After still fails.
 assert.deepEqual(await check('No UI here.'), []);
