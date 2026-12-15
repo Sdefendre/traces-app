@@ -108,6 +108,37 @@ assert.deepEqual(await check(`${before}\n![After](${blob(HEAD, page)})`, {
   pinnedBlobs, prFiles: [{ filename: page, sha: 'replacement' }], tree,
 }), []);
 
+// A removed or renamed-away path exists at base, but cannot resolve at head.
+const removed = { filename: page, status: 'removed', sha: 'original' };
+const renamed = { filename: 'new.png', previous_filename: page, status: 'renamed', sha: 'original' };
+const headUrl = blob(HEAD, page);
+const headBefore = `![Before](${headUrl})\n${after}`;
+for (const file of [removed, renamed]) {
+  for (const url of [headUrl, page]) {
+    failures = await checkImages([{ kind: 'before', url }, ...findBeforeAfterImages(after, OWNER, REPO)], {
+      prFiles: [file], tree,
+    });
+    assert.equal(failures.length, 1);
+    assert.ok(failures[0].includes(`Before image ${url}`));
+    assert.match(failures[0], /removed or renamed/);
+  }
+  assert.deepEqual(await check(`${before}\n${after}`, { prFiles: [file], pinnedBlobs, tree }), []);
+  assert.deepEqual(await check(headBefore, {
+    prFiles: [file, { filename: page, status: 'added', sha: 'replacement' }], tree,
+  }), []);
+}
+assert.deepEqual(await check(headBefore, { tree }), []);
+
+// A deleted After still fails when base moved the file, even if the Before shares its URL.
+for (const url of [attachment('aaa'), headUrl]) {
+  failures = await check(`![Before](${url})\n![After](${headUrl})`, {
+    prFiles: [removed], tree: [{ path: 'archived.png', sha: 'original' }],
+  });
+  assert.equal(failures.length, 1);
+  assert.ok(failures[0].includes(`After image ${headUrl}`));
+  assert.match(failures[0], /Recapture the After screenshot at head a1b2c3d/);
+}
+
 // Exercise relative paths directly because traces-app only accepts hosted URLs in PR bodies.
 const other = 'docs/qa/other.png';
 for (const url of [blob(OLD, page), blob(HEAD, page), page]) {
@@ -223,10 +254,10 @@ assert.equal(checkUiScreenshots(['README.md'], '', OWNER, REPO), null);
 assert.match(checkUiScreenshots(['src/components/layout/AppShell.tsx'], `![After @ a1b2c3d](${attachment('bbb')})`, OWNER, REPO), /missing: Before\)/);
 
 // Exercise the CLI's GitHub adapters with local responses in an isolated process.
-function inspect(body, expectedStatus = 1) {
+function inspect(body, expectedStatus = 1, files = []) {
   const responses = {
     '/pulls/900': { body, head: { sha: 'a1b2c3d' }, base: { sha: '1234567' }, labels: [] },
-    '/pulls/900/files': [{ filename: 'src/app/page.tsx' }],
+    '/pulls/900/files': [{ filename: 'src/app/page.tsx' }, ...files],
     '/pulls': [],
     '/git/trees/1234567': { tree: [] },
     '/compare/0f1e2d3...a1b2c3d': {
@@ -253,6 +284,11 @@ function inspect(body, expectedStatus = 1) {
   });
   assert.equal(result.status, expectedStatus, result.stderr);
   return result.stderr;
+}
+// The PR files adapter must preserve both removal status and the source of a rename.
+for (const file of [removed, renamed]) {
+  const message = inspect(`![Before](${attachment('aaa')})\n![After](${blob('a1b2c3d', page)})`, 1, [file]);
+  assert.match(message, /removed or renamed/);
 }
 inspect(`![Before](${blob('t3/x', beforePath)})\n${after}`, 0);
 const missingUrl = blob('missing', beforePath);
