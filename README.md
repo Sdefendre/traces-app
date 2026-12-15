@@ -125,7 +125,7 @@ pnpm typecheck
 pnpm test
 ```
 
-`pnpm test` runs the unit scripts under `scripts/verify-*.ts` (editor store, wiki-links, note stats, API errors, BYO agents, particle layout, WebMCP). GitHub Actions runs the same lint, typecheck, tests, and build on every push and pull request.
+`pnpm test` compiles the TypeScript verification scripts, then runs the suite defined in [scripts/run-tests.mjs](scripts/run-tests.mjs). The suite covers the editor, wiki links, vault watching, chat providers and streaming, ChatGPT sign-in, secret storage, and WebMCP. [GitHub Actions](.github/workflows/ci.yml) runs lint, typecheck, tests, and build on pushes to `main` and on pull requests.
 
 ### Continue with ChatGPT
 
