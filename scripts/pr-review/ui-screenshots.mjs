@@ -52,7 +52,7 @@ export function findBeforeAfterImages(body, owner, repo) {
       if (!ks.length) ks = columnKinds;
       if (!ks.length && label) ks = [label];
       ks.forEach((k) => found.push({
-        url, kind: k, context: [alt, columnKinds.includes(k) ? column : '', label === k ? labelLine : ''],
+        url, kind: k, context: [alt, !columnKinds.length || columnKinds.includes(k) ? column : '', label === k ? labelLine : ''],
       }));
     }
   }

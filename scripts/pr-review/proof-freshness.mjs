@@ -121,6 +121,7 @@ export async function checkProofFreshness(input) {
     )
   }
   const afters = images.filter((image) => image.kind === 'after' && !branchRefs.has(image))
+  if (!afters.length) return { failures }
 
   // a) Pin: every After must be pinned to head, or to an ancestor followed only by proof files.
   const verdicts = new Map()
@@ -159,9 +160,7 @@ export async function checkProofFreshness(input) {
   // b1) Recycled URL: the same image already appears in another PR's body.
   const urls = [...new Set(images.map((image) => normalizeImageUrl(image.url)))]
   const urlsInOtherPulls = new Map()
-  // A standalone Before still needs its blob checked below, but no PR history lookup.
-  const otherPulls = afters.length ? await input.listOtherPullBodies() : []
-  for (const pull of otherPulls) {
+  for (const pull of await input.listOtherPullBodies()) {
     if (pull.number === input.pullNumber) continue
     for (const { url } of extractImages(pull.body)) {
       const normalized = normalizeImageUrl(url)
@@ -193,27 +192,38 @@ export async function checkProofFreshness(input) {
     const revision = pin && head.startsWith(pin) ? head : pin || ref || head
     const key = `${revision}:${path}`
     if (kind === 'before' && committed.has(key)) continue
-    committed.set(key, { path, revision, kind })
+    committed.set(key, { path, revision, kind, url, branch: Boolean(ref && !pin) })
   }
   if (committed.size) {
     const tree = (await input.getBaseTree()).filter((entry) => entry.type !== 'tree')
-    for (const { path, revision, kind } of committed.values()) {
+    for (const entry of committed.values()) {
+      const { revision, kind, url, branch } = entry
+      let { path } = entry
       let sha
       let lookupError
       if (revision === head) {
         sha = changed.get(path)
         if (!sha && kind === 'before') sha = tree.find((entry) => entry.path === path)?.sha
+      } else if (kind === 'after') {
+        sha = await input.getPinnedBlob(revision, path)
       } else {
-        try {
-          sha = await input.getPinnedBlob(revision, path)
-        } catch (error) {
-          if (kind === 'after') throw error
-          lookupError = error
+        // A branch may span several URL segments (codex/x or refs/heads/main).
+        const parts = branch ? [revision, ...path.split('/')] : [revision, path]
+        for (let i = 1; i < parts.length && !sha; i += 1) {
+          const candidatePath = parts.slice(i).join('/')
+          try {
+            sha = await input.getPinnedBlob(parts.slice(0, i).join('/'), candidatePath)
+            if (sha) path = candidatePath
+          } catch (error) {
+            lookupError ??= error
+          }
         }
       }
       if (!sha && kind === 'before') {
-        const reason = lookupError?.message || 'Check the path and use a commit-pinned URL.'
-        failures.push(`Could not resolve Before image ${path} at ${revision}. ${reason}`)
+        const reason = lookupError?.message ? ` ${lookupError.message}` : ''
+        failures.push(
+          `Could not resolve Before image ${url}. Check the path and use a commit-pinned URL.${reason}`
+        )
         continue
       }
       const copy = sha

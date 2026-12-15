@@ -149,12 +149,14 @@ assert.deepEqual(await check(`${branchBefore}\n${after}`, readme), []);
 
 // A branch Before can copy a base image even when it is outside the PR diff.
 const copyPath = 'docs/qa/pr-900/before.png';
-failures = await check(`![Before](${blob('evidence', copyPath)})\n${after}`, {
-  pinnedBlobs: { [`evidence:${copyPath}`]: 'copy' },
-  tree: [{ path: 'docs/qa/pr-850/after.png', sha: 'copy' }],
-});
-assert.equal(failures.length, 1);
-assert.match(failures[0], /its content matches docs\/qa\/pr-850\/after\.png/);
+for (const ref of ['evidence', 'codex/fix-x']) {
+  failures = await check(`![Before](${blob(ref, copyPath)})\n${after}`, {
+    pinnedBlobs: { [`${ref}:${copyPath}`]: 'copy' },
+    tree: [{ path: 'docs/qa/pr-850/after.png', sha: 'copy' }],
+  });
+  assert.equal(failures.length, 1);
+  assert.match(failures[0], /its content matches docs\/qa\/pr-850\/after\.png/);
+}
 
 // A Before on main uses its own bytes even when head replaces the file.
 const onMain = `![Before](${blob('main', page)})\n${after}`;
@@ -167,10 +169,28 @@ failures = await check(onMain, { ...replacement, tree: [{ path: other, sha: 'ori
 assert.equal(failures.length, 1);
 assert.ok(failures[0].includes(`its content matches ${other}`));
 
-// An unresolved branch fails even without an After.
-failures = await check(`![Before](${blob('feature/one', beforePath)})`);
+// A README-only PR can omit the After. With an After, the Before must resolve.
+const slashUrl = blob('feature/one', beforePath);
+const slashBefore = `![Before](${slashUrl})`;
+assert.deepEqual(await check(slashBefore, { prFiles: [{ filename: 'README.md' }] }), []);
+failures = await check(`${slashBefore}\n${after}`);
 assert.equal(failures.length, 1);
-assert.match(failures[0], /could not resolve Before image.*before\.png/i);
+assert.ok(failures[0].includes(`Could not resolve Before image ${slashUrl}`));
+assert.match(failures[0], /use a commit-pinned URL/);
+assert.deepEqual(await check(`${slashBefore}\n${after}`, {
+  pinnedBlobs: { [`feature/one:${beforePath}`]: 'unique' },
+}), []);
+
+// Raw refs/heads links use the resolved file path for the same-path exception.
+for (const prefix of [
+  `https://github.com/${OWNER}/${REPO}/raw/refs/heads/main`,
+  `https://raw.githubusercontent.com/${OWNER}/${REPO}/refs/heads/main`,
+]) {
+  assert.deepEqual(await check(`![Before](${prefix}/${beforePath})\n${after}`, {
+    pinnedBlobs: { [`refs/heads/main:${beforePath}`]: 'original' },
+    tree: [{ path: beforePath, sha: 'original' }],
+  }), []);
+}
 
 // A rejected branch After should not also fail the content check.
 failures = await check(`![After](${blob('main', branchPath)})\n${after}`, {
@@ -194,13 +214,16 @@ failures = await check(`| Before @ a1b2c3d |\n| --- |\n| ![Before](${attachment(
 assert.equal(failures.length, 1);
 assert.ok(failures[0].includes(`After image ${attachment('bbb')} is not pinned`));
 
+// A column without a Before/After kind can pin an image identified by its alt text.
+assert.deepEqual(await check(`| Desktop @ a1b2c3d |\n| --- |\n| ![After](${attachment('bbb')}) |`), []);
+
 // Non-UI PR without an After image passes; UI PR missing Before/After still fails.
 assert.deepEqual(await check('No UI here.'), []);
 assert.equal(checkUiScreenshots(['README.md'], '', OWNER, REPO), null);
 assert.match(checkUiScreenshots(['src/components/layout/AppShell.tsx'], `![After @ a1b2c3d](${attachment('bbb')})`, OWNER, REPO), /missing: Before\)/);
 
 // Exercise the CLI's GitHub adapters with local responses in an isolated process.
-function inspect(body) {
+function inspect(body, expectedStatus = 1) {
   const responses = {
     '/pulls/900': { body, head: { sha: 'a1b2c3d' }, base: { sha: '1234567' }, labels: [] },
     '/pulls/900/files': [{ filename: 'src/app/page.tsx' }],
@@ -212,8 +235,11 @@ function inspect(body) {
     },
   };
   const stub = `globalThis.fetch = async (url) => {
-    const path = new URL(url).pathname.slice('/repos/${OWNER}/${REPO}'.length);
-    if (path === '/contents/docs/qa/before.png') return new Response(null, { status: 404 });
+    const { pathname, searchParams } = new URL(url);
+    const path = pathname.slice('/repos/${OWNER}/${REPO}'.length);
+    if (path === '/contents/docs/qa/before.png' && searchParams.get('ref') === 't3/x')
+      return Response.json({ type: 'file', sha: 'unique' });
+    if (path.startsWith('/contents/')) return new Response(null, { status: 404 });
     const replies = ${JSON.stringify(responses)};
     if (!(path in replies)) throw new Error('Unexpected request for ' + path);
     return Response.json(replies[path]);
@@ -225,10 +251,15 @@ function inspect(body) {
     env: { GITHUB_REPOSITORY: `${OWNER}/${REPO}`, PR_NUMBER: '900', GITHUB_TOKEN: 'unused' },
     encoding: 'utf8',
   });
-  assert.equal(result.status, 1, result.stderr);
+  assert.equal(result.status, expectedStatus, result.stderr);
   return result.stderr;
 }
-assert.match(inspect(`![Before](${blob('missing', beforePath)})\n${after}`), /could not resolve Before image.*before\.png.*missing.*404/i);
+inspect(`![Before](${blob('t3/x', beforePath)})\n${after}`, 0);
+const missingUrl = blob('missing', beforePath);
+const missing = inspect(`![Before](${missingUrl})\n${after}`);
+assert.ok(missing.includes(`Could not resolve Before image ${missingUrl}`));
+assert.match(missing, /404/);
+assert.match(missing, /use a commit-pinned URL/);
 assert.match(inspect(`![Before](${attachment('aaa')})\n![After @ 0f1e2d3](${attachment('bbb')})`),
   /has code changes after it \(src\/app\/page\.tsx\)/);
 
