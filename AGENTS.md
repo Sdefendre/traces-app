@@ -11,3 +11,9 @@
 ## Front-end
 
 - Use the modern-web-guidance skill for front-end, CSS, HTML, and browser-API work.
+
+## Merge rules
+
+- Never merge a PR while any check is pending or failing.
+- Never use `gh pr merge --auto` or `--admin` to get around checks.
+- PRs that touch CSP, auth, the proxy/middleware, or loosen security test expectations need Steve's explicit approval to merge; an instruction like 'make CI pass' or 'deploy it' is not approval.
