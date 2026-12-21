@@ -15,7 +15,7 @@ This skill is for the next agent. Drive the real window. Do not call internal st
 
 Do not use `pnpm dev` for verification. `scripts/dev.mjs` starts Next on port 3333 and Electron with the real login `HOME`. Electron then creates and uses `~/Desktop/Traces Notes`. That is the user's vault.
 
-`main/index.ts` uses `TRACES_VAULT_DIR` when set, otherwise a saved `settings.vaultPath` if it exists as a directory, otherwise `path.join(app.getPath('home'), 'Desktop', 'Traces Notes')` (seeding starter notes when that default folder does not exist yet). `launch.sh` sets `TRACES_VAULT_DIR` to the run's scratch vault: a fake `HOME` isolates the vault on Linux but not on macOS, where `app.getPath('home')` is the OS account home. Isolation is that scratch vault plus a fake `HOME`, `--user-data-dir`, and `--remote-debugging-port`. An inherited `TRACES_VAULT_DIR` overrides the one launch sets, so unset it before launching. Browser-only chat and realtime tool routes use `TRACES_VAULT_DIR` or `VAULT_PATH` the same way; the desktop window uses Electron IPC and does not call those routes.
+`main/index.ts` uses `TRACES_VAULT_DIR` when set, otherwise a saved `settings.vaultPath` if it exists as a directory, otherwise `path.join(app.getPath('home'), 'Desktop', 'Traces Notes')` (seeding starter notes when that default folder does not exist yet). `launch.sh` sets `TRACES_VAULT_DIR` to the run's scratch vault in Electron's environment: a fake `HOME` isolates the vault on Linux but not on macOS, where `app.getPath('home')` is the OS account home. Isolation is that scratch vault plus a fake `HOME`, `--user-data-dir`, and `--remote-debugging-port`. Electron always gets `launch.sh`'s `TRACES_VAULT_DIR`, whereas `next dev` inherits the caller's environment; browser-only chat and realtime tool routes use `TRACES_VAULT_DIR` or `VAULT_PATH` the same way, so unset them if exercising those routes (the desktop window uses Electron IPC and does not call them).
 
 From the repo root:
 
@@ -114,7 +114,7 @@ Stable handles from this repo, not coordinates:
 | Empty graph | `[role=status]` overlay `No notes yet`, buttons `New Note` and `Open Folder` (view, shape, zoom, and fullscreen controls hide when the vault has no notes) |
 | Graph views | `role=group` `aria-label="Graph view"`, buttons `Galaxy View`, `Terrain View`, `Cluster View`, `Particle View` |
 | Particle shapes | `[data-particle-shape=mobius\|toroidal\|harmonics\|lissajous\|fractal]`, `aria-label` like `Use Möbius Strip particle shape` |
-| Graph zoom / chrome | titles `Zoom out`, `Zoom in`, `Collapse graph panel`, `Fullscreen`, `Exit fullscreen` |
+| Graph zoom / chrome | titles `Zoom out`, `Zoom in`, `Collapse graph panel` (then `Expand graph` on the left strip, rendered `GRAPH`), `Fullscreen` (`aria-label="Enter fullscreen graph"`), `Exit fullscreen` |
 | Settings gear | title `Settings` |
 | Settings close | title `Close settings (Esc)` or key `Escape` |
 | Settings nav | visible text `AI & Models`, `Editor`, `Graph`, `General` |
@@ -136,9 +136,9 @@ Keyboard, Control on Linux, Meta on macOS. `drive.mjs shortcut` sends Control:
 | Control+f | Focus search. Same as `traces:focus-search` |
 | Control+\ | Fullscreen graph. Escape exits it. |
 
-Control+n and Control+f are handled by `AppShell`, which dispatches `traces:new-note` and `traces:focus-search` into the UI store; `FileTree` consumes that intent and expands Files itself. Since `8947eb0` both shortcuts work while Files is collapsed: they expand the panel, then open the name field or focus search. `drive.mjs shortcut` sends Control, which is CodeMirror's Mod on Linux but not on macOS, so on macOS Control+F opens only Files search and the in-editor find panel does not appear. Assert `document.activeElement.placeholder === "Search..."`, not the absence of `.cm-search`.
+Control+n and Control+f are handled by `AppShell`, which dispatches `traces:new-note` and `traces:focus-search` and calls `requestNewNote` / `requestFocusSearch` on the UI store; that expands Files (`sidebarCollapsed: false`), and `FileTree` consumes the pending intent on mount. Since `8947eb0` both shortcuts work while Files is collapsed: they expand the panel, then open the name field or focus search. `drive.mjs shortcut` sends Control, which is CodeMirror's Mod on Linux but not on macOS, so on macOS Control+F opens only Files search and the in-editor find panel does not appear. Assert `document.activeElement.placeholder === "Search..."`, not the absence of `.cm-search`.
 
-`click --text` takes the first clickable leaf match in document order, so a name that is both a Files row, a graph label, and an editor tab resolves to the Files row. Graph labels are `pointer-events: none` DOM overlays and are skipped. Body `text` therefore always names every note. Assert Files state on the snapshot's `filesText`, which is scoped to the panel holding `Search...` and the `{n} notes` footer.
+`click --text` takes the first clickable leaf match in document order, so a name that is both a Files row, a graph label, and an editor tab resolves to the Files row. Graph labels are `pointer-events: none` DOM overlays and are skipped. In Galaxy and Terrain views (with labels enabled, the default), body `text` therefore always names every note. Assert Files state on the snapshot's `filesText`, which is scoped to the panel holding `Search...` and the `{n} notes` footer.
 
 Do not click `Open Folder`. The native dialog is not in the renderer and can point the app at a real folder. In an empty vault there are three `Open Folder` buttons (Files header icon, Files empty state, graph overlay) and three text `New Note` buttons (Files empty state, graph overlay, empty editor), plus the icon-only header buttons titled `New Note` (Files) and `New note` (Notes).
 
@@ -229,8 +229,8 @@ node helpers/drive.mjs vault-path
 node helpers/drive.mjs read-vault --rel "Verify Alpha.md"
 node helpers/drive.mjs eval --js 'document.title'
 
-helpers/pages-check.sh "$TRACES_VERIFY_EVIDENCE/pages"
-# curl https://sdefendre.github.io/traces-app/ and assert clone/run copy
+helpers/pages-check.sh
+# curl https://sdefendre.github.io/traces-app/ (or $TRACES_PAGES_URL) and assert hero, principles, and clone/run copy; writes to $TRACES_VERIFY_EVIDENCE/pages when run.env is sourced or evidence/pages standalone
 
 helpers/cleanup.sh
 # kill recorded PIDs, delete /tmp/traces-verify-<id>, keep evidence
@@ -239,7 +239,7 @@ helpers/cleanup.sh
 Repo logic scripts, from the repo root. Run the matching one when you change that code. They use temp dirs. They do not open the window.
 
 ```bash
-pnpm test                   # full unit/module verification suite (includes verify-runner, secret-storage, shooting-star, ts-nocheck)
+pnpm test                   # full unit/module verification suite (includes verify-runner, verify-proof-freshness, secret-storage, shooting-star, ts-nocheck)
 pnpm verify:editor          # editor store, tab close, rename, failed save
 pnpm verify:particles       # particle layout and morph math
 pnpm verify:wiki-link       # [[Note|label]] parse, root-vs-nested ambiguity, ./ and / disambiguation, and preview
