@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { createRequire, registerHooks } from 'node:module';
 import { createRoot, extend } from '@react-three/fiber';
 import { act, createElement } from 'react';
-import { Line, LineBasicMaterial, Group, Points, PointsMaterial, BufferGeometry, BufferAttribute } from 'three';
 
 const require = createRequire(import.meta.url);
+// Use the same Three.js constructors as the CommonJS build of BackgroundField for instanceof.
+const { Line, LineBasicMaterial, Group, Points, PointsMaterial, BufferGeometry, BufferAttribute } = require('three');
 const graphStore = require.resolve('./.verify-out/src/stores/graph-store.js');
 const hooks = registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -13,6 +14,13 @@ const hooks = registerHooks({
 });
 const { BackgroundField } = require('./.verify-out/src/components/graph/BackgroundField.js');
 hooks.deregister();
+const { useGraphStore } = require(graphStore);
+
+// Like KnowledgeGraph, keep the background mounted when the view changes.
+function GraphView() {
+  useGraphStore((s) => s.viewMode);
+  return createElement(BackgroundField);
+}
 
 // Fiber builds the real scene and runs its frame callbacks. Only the canvas and GPU are stubbed.
 extend({ Line, LineBasicMaterial, Group, Points, PointsMaterial, BufferGeometry, BufferAttribute });
@@ -39,7 +47,7 @@ try {
   });
   let store;
   await act(async () => {
-    store = root.render(createElement(BackgroundField));
+    store = root.render(createElement(GraphView));
   });
 
   const state = store.getState();
@@ -54,6 +62,10 @@ try {
   assert.equal(trail.visible, false, 'trail starts hidden');
   state.advance(3, false);
   assert.equal(trail.visible, false, 'trail stays hidden during its delay');
+  await act(async () => {
+    useGraphStore.getState().setViewMode('terrain');
+  });
+  assert.equal(state.scene.getObjectById(trail.id), trail, 'view switch preserves the trail');
   state.advance(4, false);
   state.advance(4.25, false);
   assert.equal(trail.visible, true, 'trail becomes visible after its delay');

@@ -1,10 +1,13 @@
 'use client';
 
 import { useEffect, useRef, useMemo } from 'react';
-import { useFrame } from '@react-three/fiber';
+import { extend, useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useGraphStore } from '@/stores/graph-store';
 import { usePrefersReducedMotion } from './usePrefersReducedMotion';
+
+// Fiber 9.5 resolves <threeLine> to Line on mount and looks up ThreeLine on updates.
+extend({ ThreeLine: THREE.Line });
 
 // --- Layer 1: dense dim starfield ---
 const STAR_COUNT = 8000;
