@@ -1,5 +1,6 @@
 import {
   listFiles,
+  searchFiles,
   readFile,
   writeFile,
   deleteFile,
@@ -41,7 +42,7 @@ interface ChatRequest {
 // Tool execution — uses file-system.ts functions
 // ---------------------------------------------------------------------------
 
-const executeTool = createVaultToolExecutor({ listFiles, readFile, writeFile, deleteFile });
+const executeTool = createVaultToolExecutor({ searchFiles, listFiles, readFile, writeFile, deleteFile });
 
 // ---------------------------------------------------------------------------
 // Main handler — exported for IPC registration

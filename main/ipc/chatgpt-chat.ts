@@ -7,7 +7,7 @@ import {
 } from '../../shared/chatgpt-auth';
 import { replaceAllLiteral } from '../../shared/replace-text';
 import { getChatGptAuthStatus, getValidAccessToken } from './chatgpt-auth';
-import { deleteFile, listFiles, readFile, writeFile } from './file-system';
+import { deleteFile, listFiles, searchFiles, readFile, writeFile } from './file-system';
 
 export interface ChatGptChatMessage {
   role: string;
@@ -147,20 +147,7 @@ async function executeVaultTool(
     case 'search_files': {
       const query = typeof args.query === 'string' ? args.query.trim() : '';
       if (!query) return 'Error: query is required';
-      const needle = query.toLowerCase();
-      const files = await listFiles();
-      const results: string[] = [];
-      for (const file of files) {
-        try {
-          const content = await readFile(file);
-          if (content.toLowerCase().includes(needle)) {
-            results.push(file);
-          }
-        } catch {
-          // Skip unreadable or vanished files during search
-        }
-      }
-      return JSON.stringify(results);
+      return JSON.stringify(await searchFiles(query));
     }
     default:
       return `Unknown tool: ${toolName}`;

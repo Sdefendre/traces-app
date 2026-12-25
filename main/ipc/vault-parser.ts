@@ -44,6 +44,39 @@ export async function parseVault(
   files: string[],
   contentCache?: Map<string, string>
 ): Promise<GraphData> {
+  const notes = new Map<string, NoteMetadata>();
+  for (const file of files) {
+    const normalized = normalizeRelativePath(file);
+    let content: string | undefined;
+    if (contentCache?.has(normalized)) {
+      content = contentCache.get(normalized);
+    } else {
+      try {
+        const safeFullPath = await realpathInsideRoot(vaultRoot, normalized);
+        content = await fs.readFile(safeFullPath, 'utf-8');
+        contentCache?.set(normalized, content);
+      } catch {
+        continue;
+      }
+    }
+    if (content === undefined) continue;
+
+    notes.set(normalized, parseNote(content));
+  }
+  return buildGraph(files, notes);
+}
+
+export interface NoteMetadata {
+  fileSize: number;
+  targets: string[];
+}
+
+export function parseNote(content: string): NoteMetadata {
+  const targets = Array.from(stripCodeForWikiLinks(content).matchAll(WIKI_LINK_REGEX), m => m[1].trim());
+  return { fileSize: content.length, targets };
+}
+
+export function buildGraph(files: string[], notes: ReadonlyMap<string, NoteMetadata>): GraphData {
   const nodes: GraphNode[] = [];
   const edges: GraphEdge[] = [];
   const edgeSet = new Set<string>();
@@ -103,34 +136,15 @@ export async function parseVault(
     return null;
   }
 
-  // Parse wiki-links from each file
+  // Re-resolve targets when the path set changes, including basename collisions.
   for (const file of files) {
-    const normalized = normalizeRelativePath(file);
-    let content: string | undefined;
-    if (contentCache?.has(normalized)) {
-      content = contentCache.get(normalized);
-    } else {
-      try {
-        const safeFullPath = await realpathInsideRoot(vaultRoot, normalized);
-        content = await fs.readFile(safeFullPath, 'utf-8');
-        contentCache?.set(normalized, content);
-      } catch {
-        continue;
-      }
-    }
-    if (content === undefined) continue;
-
-    const sourceId = pathToId.get(normalized)!;
-    fileSizeById.set(sourceId, content.length);
-    const linkableContent = stripCodeForWikiLinks(content);
-    let match: RegExpExecArray | null;
-    const regex = new RegExp(WIKI_LINK_REGEX.source, WIKI_LINK_REGEX.flags);
-
-    while ((match = regex.exec(linkableContent)) !== null) {
-      const targetId = resolveLink(match[1].trim());
-      if (targetId) {
-        addEdge(sourceId, targetId, 'wiki-link', 1.0);
-      }
+    const sourceId = normalizeRelativePath(file);
+    const note = notes.get(sourceId);
+    if (!note) continue;
+    fileSizeById.set(sourceId, note.fileSize);
+    for (const target of note.targets) {
+      const targetId = resolveLink(target);
+      if (targetId) addEdge(sourceId, targetId, 'wiki-link', 1.0);
     }
   }
 

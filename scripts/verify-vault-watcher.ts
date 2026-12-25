@@ -8,11 +8,11 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { watch } from 'chokidar';
-import { setVaultRoot } from '../main/ipc/file-system';
+import { setVaultRoot, searchFiles, writeFile, renameFile, deleteFile } from '../main/ipc/file-system';
+import { currentIndex } from '../main/ipc/vault-file-cache';
 import type { GraphData } from '../main/ipc/vault-parser';
 import {
   isIgnoredVaultPath,
-  mergePendingEvent,
   resetVaultFileCache,
   startVaultWatcher,
   stopVaultWatcher,
@@ -70,13 +70,6 @@ async function main() {
     await watcher.close();
     await fs.rm(base, { recursive: true, force: true });
   }
-
-  // Pending event coalescing: add followed by change within the debounce window
-  // must preserve 'add' so the new note is registered in knownFiles.
-  assert.equal(mergePendingEvent('add', 'change'), 'add', 'add + change stays add');
-  assert.equal(mergePendingEvent('add', 'unlink'), 'unlink', 'add + unlink becomes unlink');
-  assert.equal(mergePendingEvent('unlink', 'add'), 'add', 'unlink + add becomes add');
-  assert.equal(mergePendingEvent(undefined, 'change'), 'change', 'first change stays change');
 
   // End-to-end watcher regression: create a new note and immediately edit it
   // within the 400ms debounce window; graphUpdate must include the note and its link.
@@ -146,6 +139,36 @@ async function main() {
       ),
       'updated wiki-link from rapid edit must appear in graph edges',
     );
+    assert.deepEqual(await searchFiles('links TO'), ['Rapid.md']);
+    const index = currentIndex(rapidBase)!;
+    const first = index.graph();
+    assert.equal(first, index.graph(), 'concurrent graph requests share one build');
+    await first;
+    await writeFile('other/Target.md', 'duplicate');
+    const hasTargetLink = (graph: GraphData) => graph.edges.some(edge =>
+      edge.type === 'wiki-link' && edge.source === 'Rapid.md' && edge.target === 'Target.md'
+    );
+    assert.equal(hasTargetLink(await index.graph()), false);
+    await deleteFile('other/Target.md');
+    assert.equal(hasTargetLink(await index.graph()), true);
+    await writeFile('Draft.md', 'obsolete');
+    await writeFile('Draft.md', 'CAFÉ [a.b]');
+    assert.deepEqual(await searchFiles('obsolete'), []);
+    assert.deepEqual(await searchFiles('café [a.b]'), ['Draft.md']);
+    await renameFile('Draft.md', 'Final.md');
+    assert.deepEqual(await searchFiles('CAFÉ'), ['Final.md']);
+    await deleteFile('Final.md');
+    assert.deepEqual(await searchFiles('CAFÉ'), []);
+    await writeFile('.hidden.md', 'secret');
+    assert.deepEqual(await searchFiles('secret'), []);
+    const other = path.join(rapidBase, '.other');
+    await fs.mkdir(other);
+    await fs.writeFile(path.join(other, 'Target.md'), 'new vault');
+    setVaultRoot(other);
+    await startVaultWatcher(other, () => fakeWin);
+    assert.deepEqual(await searchFiles('links to'), []);
+    assert.deepEqual(await searchFiles('new vault'), ['Target.md']);
+    await assert.rejects(index.search('links'), /closed/);
   } finally {
     await stopVaultWatcher();
     resetVaultFileCache();

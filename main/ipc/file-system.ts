@@ -3,9 +3,8 @@ import path from 'path';
 import { isMarkdownFile } from '../../shared/paths';
 import { realpathInsideRoot } from '../../shared/vault-guard';
 import { normalizeRelativePath } from './path-utils';
-
-/** Directories skipped during vault walks and watcher events. */
-export const IGNORE_DIRS = ['Google-Drive', 'node_modules'];
+import { currentIndex, IGNORE_DIRS } from './vault-file-cache';
+export { IGNORE_DIRS };
 
 let vaultRoot = '';
 
@@ -71,17 +70,21 @@ export async function readFile(filePath: string): Promise<string> {
 }
 
 export async function writeFile(filePath: string, content: string): Promise<void> {
+  const index = currentIndex(vaultRoot);
   const resolved = await safePath(filePath);
   await fs.mkdir(path.dirname(resolved), { recursive: true });
   await fs.writeFile(resolved, content, 'utf-8');
+  index?.change(filePath, true);
 }
 
 /** Create a new note. Fails if that file already exists, so a new note cannot erase an old one. */
 export async function createFile(filePath: string, content = ''): Promise<void> {
+  const index = currentIndex(vaultRoot);
   const resolved = await safePath(filePath);
   await fs.mkdir(path.dirname(resolved), { recursive: true });
   try {
     await fs.writeFile(resolved, content, { encoding: 'utf-8', flag: 'wx' });
+    index?.change(filePath, true);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'EEXIST') {
       throw new Error(`A note already exists at ${normalizeRelativePath(filePath)}`);
@@ -111,6 +114,11 @@ async function isSameFile(a: string, b: string): Promise<boolean> {
 }
 
 export async function renameFile(oldPath: string, newPath: string): Promise<void> {
+  const index = currentIndex(vaultRoot);
+  const renamed = () => {
+    index?.change(oldPath, false);
+    index?.change(newPath, true);
+  };
   const normOld = normalizeRelativePath(oldPath);
   const normNew = normalizeRelativePath(newPath);
   const resolvedOld = await safePath(oldPath);
@@ -122,6 +130,7 @@ export async function renameFile(oldPath: string, newPath: string): Promise<void
     // rename through a temporary filename so on-disk casing updates cleanly.
     const desiredTarget = path.join(path.dirname(resolvedOld), path.basename(normNew));
     await renameViaTemp(resolvedOld, desiredTarget);
+    renamed();
     return;
   }
 
@@ -131,6 +140,7 @@ export async function renameFile(oldPath: string, newPath: string): Promise<void
   ) {
     const desiredTarget = path.join(path.dirname(resolvedOld), path.basename(normNew));
     await renameViaTemp(resolvedOld, desiredTarget);
+    renamed();
     return;
   }
 
@@ -147,6 +157,7 @@ export async function renameFile(oldPath: string, newPath: string): Promise<void
 
   await fs.mkdir(path.dirname(resolvedNew), { recursive: true });
   await fs.rename(resolvedOld, resolvedNew);
+  renamed();
 }
 
 async function renameViaTemp(sourcePath: string, targetPath: string): Promise<void> {
@@ -165,6 +176,24 @@ async function renameViaTemp(sourcePath: string, targetPath: string): Promise<vo
 }
 
 export async function deleteFile(filePath: string): Promise<void> {
+  const index = currentIndex(vaultRoot);
   const resolved = await safePath(filePath);
   await fs.unlink(resolved);
+  index?.change(filePath, false);
+}
+
+export async function searchFiles(query: string): Promise<string[]> {
+  const index = currentIndex(vaultRoot);
+  if (index) return index.search(query);
+  // Headless callers and windows without a running watcher.
+  const needle = query.toLowerCase();
+  const results: string[] = [];
+  for (const file of await listFiles()) {
+    try {
+      if ((await readFile(file)).toLowerCase().includes(needle)) results.push(file);
+    } catch {
+      // Skip unreadable notes.
+    }
+  }
+  return results;
 }
