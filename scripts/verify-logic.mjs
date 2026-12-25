@@ -81,14 +81,13 @@ const tree = buildTree(sampleFiles);
 console.log('tree depth ok:', tree.length > 0);
 
 // Warm-cache gate (compiled main/ipc/vault-file-cache.js)
-const { isWarm, markWarm, resetVaultFileCache, setKnownFiles } = require(
+const { startIndex, currentIndex, resetVaultFileCache } = require(
   '../main/dist/main/ipc/vault-file-cache.js'
 );
+const index = startIndex('/tmp/vault-warm');
+const warmOk = currentIndex('/tmp/vault-warm') === index;
+const coldOk = !currentIndex('/other/vault');
 resetVaultFileCache();
-setKnownFiles(['Memory/a.md']);
-markWarm('/tmp/vault-warm');
-const warmOk = isWarm('/tmp/vault-warm');
-const coldOk = !isWarm('/other/vault');
 console.log('warmCache ok:', warmOk && coldOk);
 
 if (!uniqueIds || !fullPathIds || tree.length === 0 || !warmOk || !coldOk) {

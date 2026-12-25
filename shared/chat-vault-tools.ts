@@ -2,6 +2,7 @@ import type { ExecuteTool } from './chat-providers';
 import { replaceAllLiteral } from './replace-text';
 
 interface VaultToolFiles {
+  searchFiles?(query: string): Promise<string[]>;
   listFiles(): Promise<string[]>;
   readFile(path: string): Promise<string>;
   writeFile(path: string, content: string): Promise<void>;
@@ -38,6 +39,7 @@ export function createVaultToolExecutor(files: VaultToolFiles): ExecuteTool {
       case 'search_files': {
         const query = typeof args.query === 'string' ? args.query.trim() : '';
         if (!query) return 'Error: query is required';
+        if (files.searchFiles) return JSON.stringify(await files.searchFiles(query));
         const needle = query.toLowerCase();
         const paths = await files.listFiles();
         const results: string[] = [];

@@ -1,3 +1,4 @@
+import { currentIndex } from './vault-file-cache';
 import { ipcMain, app, safeStorage, shell } from 'electron';
 import fs from 'fs';
 import path from 'path';
@@ -12,6 +13,7 @@ import {
   setVaultRoot,
   getVaultRoot,
   listFiles,
+  searchFiles,
   listFolders,
   readFile,
   writeFile,
@@ -189,9 +191,9 @@ export function registerIpcHandlers(vaultRoot: string) {
   });
 
   ipcMain.handle('vault:getGraphData', async () => {
-    const files = await listFiles();
     const root = getVaultRoot();
-    return parseVault(root, files);
+    const index = currentIndex(root);
+    return index ? index.graph() : parseVault(root, await listFiles());
   });
 
   ipcMain.handle('settings:load', async () => {
@@ -304,20 +306,7 @@ export function registerIpcHandlers(vaultRoot: string) {
         case 'search_files': {
           const query = typeof args.query === 'string' ? args.query.trim() : '';
           if (!query) return 'Error: query is required';
-          const needle = query.toLowerCase();
-          const files = await listFiles();
-          const results: string[] = [];
-          for (const file of files) {
-            try {
-              const content = await readFile(file);
-              if (content.toLowerCase().includes(needle)) {
-                results.push(file);
-              }
-            } catch {
-              // Skip unreadable or vanished files during search
-            }
-          }
-          return JSON.stringify(results);
+          return JSON.stringify(await searchFiles(query));
         }
         case 'list_voices': {
           const settings = readRawSettings();
