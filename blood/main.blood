@@ -58,12 +58,13 @@ struct State {
     shape: u64 = 0
     last_shape: u64 = 0
     transition: f32 = 1.0
+    labels: bool = false
     hover_path: str = ""
     yaw: f32 = 0.0
     zoom: f32 = 1.0
     revision: u64 = 0
 }
-enum Msg { AddAccount, SwitchAccount, Options, Favorite, Instructions { value: str }, Port { value: str }, ApiKey, Spell, Correct(u64), FullGraph, RightPanel, GraphResize(ui.DragEvent), ScrollNote(u64), RunVoice, SendVoice, RejectVoice, GraphStart, AccentEdges, ToggleFind, Needle { value: str }, Replacement { value: str }, Find(bool), Replace(bool), NodeSize, LineWidth, Speed, Recover, Compose { text: str }, Transition, Hover(f32, f32), SignIn, Tools, ApproveTool, DiscardTool, ShareTool, ShowBrowser, TitleTimer(u64), Complete(u64), LowPower, Spin, Resize(bool, ui.DragEvent), Editor, Write { value: str }, Navigate(ui.KeyIn, ui.Mods), Place(u64, bool), Extend(u64), StopSelection, Paste, Copy(bool), SelectAll, Follow { target: str }, Collapse { path: str }, Provider, Files, Settings, Dismiss, Theme, Font(f32), SetLayout(Layout), Shape, Pick(f32, f32, bool), Preview, Undo, Redo, Insert(u64), Remove(u64), Name { value: str }, Rename, Folder, Archive, Prompt { value: str }, Model { value: str }, Send, Clear, ToggleChat, Poll, Quit, Graph, Rotate(f32), Zoom(f32), Reset, Flush(u64), Open(u64), Close(u64), New, Save, Append, Edit { line: u64, value: str }, Filter { value: str } }
+enum Msg { ClearOnClose, Labels, AddAccount, SwitchAccount, Options, Favorite, Instructions { value: str }, Port { value: str }, ApiKey, Spell, Correct(u64), FullGraph, RightPanel, GraphResize(ui.DragEvent), ScrollNote(u64), RunVoice, SendVoice, RejectVoice, GraphStart, AccentEdges, ToggleFind, Needle { value: str }, Replacement { value: str }, Find(bool), Replace(bool), NodeSize, LineWidth, Speed, Recover, Compose { text: str }, Transition, Hover(f32, f32), SignIn, Tools, ApproveTool, DiscardTool, ShareTool, ShowBrowser, TitleTimer(u64), Complete(u64), LowPower, Spin, Resize(bool, ui.DragEvent), Editor, Write { value: str }, Navigate(ui.KeyIn, ui.Mods), Place(u64, bool), Extend(u64), StopSelection, Paste, Copy(bool), SelectAll, Follow { target: str }, Collapse { path: str }, Provider, Files, Settings, Dismiss, Theme, Font(f32), SetLayout(Layout), Shape, Pick(f32, f32, bool), Preview, Undo, Redo, Insert(u64), Remove(u64), Name { value: str }, Rename, Folder, Archive, Prompt { value: str }, Model { value: str }, Send, Clear, ToggleChat, Poll, Quit, Graph, Rotate(f32), Zoom(f32), Reset, Flush(u64), Open(u64), Close(u64), New, Save, Append, Edit { line: u64, value: str }, Filter { value: str } }
 
 fn note(title: str, path: str, text: str) -> Note {
     let parts = lines(text)
@@ -110,11 +111,14 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                 v.button("settings", "Settings", .Settings)
             }
             if s.settings {
+                v.scroll("preferences", ui.Box { h: .Fill, gap: 6.0 }) { mut v =>
+                v.button("clear-close", if s.chat.clear_close { "Clear on close ✓" } else { "Clear on close" }, .ClearOnClose)
                 v.row("graph-style", ui.Box { gap: 3.0 }) { mut v =>
                     v.button("size", "Nodes", .NodeSize)
                     v.button("edges", "Lines", .LineWidth)
                 }
                 v.button("startup", if s.graph_start { "Start in graph" } else { "Start in last note" }, .GraphStart)
+                v.button("labels", if s.labels { "Labels ✓" } else { "Labels" }, .Labels)
                 v.button("color", if s.accent_edges { "Accent lines" } else { "Muted lines" }, .AccentEdges)
                 v.button("speed", "Orbit speed", .Speed)
                 v.button("power", if s.low_power { "Low power ✓" } else { "Low power" }, .LowPower)
@@ -125,6 +129,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                     v.button("larger", "A+", .Font(1.0))
                 }
             }
+            } else {
             v.field("query", "Search", s.query, ui.FieldSpec {}, |move val| .Filter { value: move val })
             v.button("new", "New note", .New)
             v.field("name-input", "Name", s.name, ui.FieldSpec {}, |move val| .Name { value: move val })
@@ -134,6 +139,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
             }
             v.button("archive", if s.confirm == active.path { "Confirm archive" } else { "Archive" }, .Archive)
             browser(s, mut v)
+            }
         }
         v.rect("left-width", ui.Box { w: .Fixed(4.0), h: .Fill, style: separator })
         v.on_drag(|ev: ui.DragEvent| -> Option<Msg> { .Some(.Resize(true, ev)) })
@@ -264,7 +270,8 @@ fn update(mut s: State, move msg: Msg) needs { std.sys.Fs } {
             else if s.show_graph && s.hide_notes { s.hide_notes = false; s.show_graph = false }
             else { s.hide_notes = true; s.show_graph = true }
         }
-        .RightPanel => { s.hide_right = true; s.show_chat = false }
+        .ClearOnClose => s.chat.clear_close = !s.chat.clear_close
+        .RightPanel => { s.hide_right = true; s.show_chat = false; close_chat(mut s.chat) }
         .FullGraph => s.graph_only = !s.graph_only
         .GraphResize(ev) => {
             if ev.kind is .Start { s.resize_start = s.graph_width }
@@ -276,6 +283,7 @@ fn update(mut s: State, move msg: Msg) needs { std.sys.Fs } {
         .LineWidth => s.edge_scale = if s.edge_scale >= 2.0 { 0.5 } else { s.edge_scale + 0.5 }
         .Speed => s.orbit_speed = if s.orbit_speed >= 0.024 { 0.006 } else { s.orbit_speed * 2.0 }
         .LowPower => { s.low_power = !s.low_power; s.transition = 1.0 }
+        .Labels => s.labels = !s.labels
         .GraphStart => s.graph_start = !s.graph_start
         .AccentEdges => s.accent_edges = !s.accent_edges
         .Spin => s.spinning = !s.spinning
@@ -345,10 +353,10 @@ fn update(mut s: State, move msg: Msg) needs { std.sys.Fs } {
                 s.chat.model = if s.chat.provider == 0 { "llama3.2" } else { "" }
             }
         }
-        .ToggleChat => { s.graph_only = false; s.hide_right = false; s.show_chat = !s.show_chat }
+        .ToggleChat => { s.graph_only = false; s.hide_right = false; s.show_chat = !s.show_chat; if !s.show_chat { close_chat(mut s.chat) } }
         .Model { value } => s.chat.model = move value
         .Prompt { value } => s.chat.prompt = move value
-        .Clear => { if !s.chat.busy { s.chat.history = [] } }
+        .Clear => clear_conversation(mut s.chat)
         .Preview => { s.reading = !s.reading; s.show_graph = false }
         .Graph => { s.graph_only = false; s.hide_notes = false; s.show_graph = !s.show_graph }
         .SetLayout(mode) => { s.layout = mode; s.yaw = 0.0; s.zoom = 1.0 }

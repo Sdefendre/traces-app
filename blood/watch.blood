@@ -218,7 +218,8 @@ fn desktop(mut s: State, initial: Vec<Stamp>) needs { std.sys.Fs, std.sys.Proces
                     poll_browser(mut state)
                     if replies.try_recv() is .Ok(reply) {
                         state.chat.busy = false
-                        if reply.role == "error" { state.error = reply.content.clone() }
+                        if state.chat.ignore_reply { state.chat.ignore_reply = false }
+                        else if reply.role == "error" { state.error = reply.content.clone() }
                         else if reply.role == "proposal" && ((state.chat.provider > 0 && state.chat.provider < 5) || state.chat.provider == 8) && state.chat.tools {
                             let action = std.json.decode<VaultAction>(reply.content) catch { _ => return }
                             stage_tool(mut state, move action)

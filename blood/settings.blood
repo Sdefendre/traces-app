@@ -35,7 +35,7 @@ struct SessionPrefs {
 }
 
 @derive(std.Json)
-struct Profile { session: SessionPrefs, models: Vec<SavedModel>, port: str, graph_width: f32 }
+struct Profile { labels: bool, clear_close: bool, session: SessionPrefs, models: Vec<SavedModel>, port: str, graph_width: f32 }
 
 fn restore(mut s: State, data: str) -> bool {
     let profile = std.json.decode<Profile>(data) catch { _ => return restore_session(mut s, data) }
@@ -44,6 +44,8 @@ fn restore(mut s: State, data: str) -> bool {
     s.chat.models = profile.models.clone()
     s.chat.port = profile.port.clone()
     s.graph_width = profile.graph_width
+    s.labels = profile.labels
+    s.chat.clear_close = profile.clear_close
     true
 }
 
@@ -121,7 +123,7 @@ fn preferences(s: State) -> str {
         spin: s.spinning, accent_edges: s.accent_edges, graph_start: s.graph_start, layout: mode,
         shape: s.shape, provider: s.chat.provider, model: s.chat.model.clone() }
     let port = if valid_port(s.chat.port) { s.chat.port.clone() } else { "11434" }
-    std.json.encode(Profile { session: move session, models: s.chat.models.clone(), port: move port, graph_width: s.graph_width })
+    std.json.encode(Profile { labels: s.labels, clear_close: s.chat.clear_close, session: move session, models: s.chat.models.clone(), port: move port, graph_width: s.graph_width })
 }
 
 test "preferences restore only known paths and exclude note text and conversation" {

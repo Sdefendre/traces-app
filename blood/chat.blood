@@ -9,6 +9,8 @@ struct ChatResponse { message: Turn }
 
 struct Chat {
     models: Vec<SavedModel> = []
+    clear_close: bool = false
+    ignore_reply: bool = false
     options: bool = false
     instructions: str = ""
     port: str = "11434"
@@ -116,4 +118,32 @@ test "chat payload and local response" {
     let reply = decode_reply(r#"{"message":{"role":"assistant","content":"Ready"},"done":true}"#)
     assert reply.content == "Ready"
     assert decode_reply("bad").role == "error"
+}
+
+fn clear_conversation(mut chat: Chat) {
+    chat.history = []
+    chat.prompt = ""
+    chat.pending = .None
+    chat.original = .None
+    chat.result = ""
+    chat.ignore_reply = chat.busy
+}
+
+fn close_chat(mut chat: Chat) {
+    if chat.clear_close { clear_conversation(mut chat) }
+}
+
+test "closing chat can discard pending tool data and suppress a late response" {
+    provide { std.sys.MemFs } {
+        let s = State { notes: [note("A","A.md","")], show_chat: true }
+        s.chat.prompt = "draft"
+        s.chat.result = "local result"
+        s.chat.busy = true
+        update(mut s, .RightPanel)
+        assert s.chat.prompt == "draft"
+        update(mut s, .ToggleChat)
+        update(mut s, .ClearOnClose)
+        update(mut s, .ToggleChat)
+        assert s.chat.prompt == "" && s.chat.result == "" && s.chat.ignore_reply
+    }
 }

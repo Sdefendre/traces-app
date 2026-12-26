@@ -73,7 +73,7 @@ test "wide workspace displays the four panels and restores them after expanding 
         let shell = ui.Window.headless(.Dark)
         let scene = ui.Scene.open<Msg>(1024u64, 1600.0, 900.0)
         scene.prefer(.Instant)
-        let s = State { notes: [note("A", "A.md", "example")], show_graph: true, show_chat: true }
+        let s = State { notes: [note("A", "A.md", "example")], show_graph: true, show_chat: true, labels: true }
         open_note(mut s, 0)
         let root = ui.key("root")
         let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)

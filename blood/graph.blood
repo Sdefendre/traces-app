@@ -25,7 +25,15 @@ fn graph(s: State, width: f32, height: f32, split: bool, mut v: ui.View<Msg>) {
     let w = if width < 160.0 { 160.0 } else { width }
     let h = if height < 160.0 { 160.0 } else { height }
     let scale = if w / 440.0 < h / 400.0 { w / 440.0 } else { h / 400.0 }
-    v.canvas_static("graph", ui.Size { w, h }) { mut c =>
+    v.stack("graph", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+    v.canvas_static("surface", ui.Size { w, h }) { mut c =>
+        if !s.low_power {
+            for star in 0..160 {
+                let x = ((star * 157 + star * star * 17) % 997).to_f32() / 997.0
+                let y = ((star * 211 + star * star * 13) % 991).to_f32() / 991.0
+                c.arc(ui.canvas.Pt.new(x * w, y * h), 0.6, 0.0, 6.283185, ui.canvas.StrokeStyle { width: 0.8, ink: t.border })
+            }
+        }
         let points: Vec<Vertex> = []
         for i in 0..s.notes.len() {
             let pt = position(s, i)
@@ -53,6 +61,21 @@ fn graph(s: State, width: f32, height: f32, split: bool, mut v: ui.View<Msg>) {
             let color = if i == s.current { t.accent } else { t.muted }
             c.arc(points[i].point, r, 0.0, 6.283185, ui.canvas.StrokeStyle { width: r, ink: color })
         }
+    }
+    if s.labels {
+        let labels = graph_labels(s, w, h, scale)
+        let style = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), bg: .Some(t.bg) })
+        for label in labels {
+            let id = label.id
+            v.col("label$id", ui.Box { gap: 0.0 }) { mut v =>
+                v.rect("above", ui.Box { h: .Fixed(label.y), w: .Fixed(1.0) })
+                v.row("line", ui.Box { gap: 0.0 }) { mut v =>
+                    v.rect("left", ui.Box { w: .Fixed(label.x), h: .Fixed(1.0) })
+                    v.text_box("title", s.notes[id].title, .Fixed(108.0), .Fixed(18.0), style)
+                }
+            }
+        }
+    }
     }
     v.on_input(|move e| graph_input(move e, w, h, scale, split))
     if s.hover_path != "" { v.label(s.hover_path) }
@@ -133,4 +156,34 @@ test "graph collapses reciprocal links but keeps directional targets after typin
     assert s.notes[0].edges.len() == 0 && s.notes[1].edges.len() == 1
     change_body(mut s, "[[B]]")
     assert s.notes[0].edges.len() == 1 && s.notes[1].edges.len() == 0
+}
+
+struct GraphLabel { id: u64, x: f32, y: f32 }
+
+// Keep text horizontal in screen space. Reserve the active note's place first.
+fn graph_labels(s: State, w: f32, h: f32, scale: f32) -> Vec<GraphLabel> {
+    let labels: Vec<GraphLabel> = []
+    for index in 0..s.notes.len() {
+        let id = (s.current + index) % s.notes.len()
+        let pt = position(s, id).point
+        let x = w * 0.5 + (pt.x - 220.0) * scale - 54.0
+        let y = h * 0.5 + (pt.y - 200.0) * scale + 12.0 * scale
+        if x < 0.0 || y < 0.0 || x + 108.0 > w || y + 18.0 > h { continue }
+        let overlaps = false
+        for other in labels {
+            if x < other.x + 112.0 && x + 112.0 > other.x && y < other.y + 20.0 && y + 20.0 > other.y {
+                overlaps = true
+                break
+            }
+        }
+        if !overlaps { labels.push(GraphLabel { id, x, y }) }
+        if labels.len() >= 24 || (s.low_power && labels.len() >= 4) { break }
+    }
+    labels
+}
+
+test "projected labels prioritize active note and cull overlaps" {
+    let s = State { notes: [note("A","A.md",""),note("B","B.md","")], current: 1, zoom: 0.01 }
+    let labels = graph_labels(s, 440.0, 400.0, 1.0)
+    assert labels.len() == 1 && labels[0].id == 1
 }
