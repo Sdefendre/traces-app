@@ -1,0 +1,80 @@
+namespace traces
+
+struct Groups {
+    ids: Map<str, u64> = Map.new<str, u64>()
+    members: Vec<Vec<u64>> = []
+}
+
+fn group_id(mut groups: Groups, name: str, id: u64) -> u64 {
+    let pos = groups.members.len()
+    if groups.ids.get_view(name) is .Some(value) { pos = value.to_owned() }
+    if pos == groups.members.len() {
+        let _ = groups.ids.insert(name.clone(), pos)
+        groups.members.push([])
+    }
+    groups.members[pos].push(id)
+    pos
+}
+
+fn first_component(path: [u8]) -> str {
+    let end = std.bytes.find_byte(path, 0, path.len(), 47)
+    std.text.from_utf8_lossy(path[..end])
+}
+
+fn relations(mut notes: Vec<Note>) {
+    let folders = Groups {}
+    let roots = Groups {}
+    let connected: Vec<bool> = []
+    let top: Vec<u64> = []
+    for i in 0..notes.len() {
+        notes[i].siblings = []
+        notes[i].bridges = []
+        connected.push(false)
+        let _ = group_id(mut folders, sibling(notes[i].path, ""), i)
+        top.push(group_id(mut roots, first_component(notes[i].path), i))
+    }
+    for i in 0..notes.len() {
+        for j in notes[i].edges { connected[i] = true; connected[j] = true }
+    }
+    for group in folders.members {
+        for a in 0..group.len() {
+            for b in (a + 1)..group.len() {
+                let i = group[a]
+                let j = group[b]
+                notes[i].siblings.push(j)
+                connected[i] = true
+                connected[j] = true
+            }
+        }
+    }
+    for a in 0..roots.members.len() {
+        for b in (a + 1)..roots.members.len() {
+            for k in 0..3 {
+                if k >= roots.members[a].len() || k >= roots.members[b].len() { break }
+                let i = roots.members[a][k]
+                let j = roots.members[b][k]
+                notes[i].bridges.push(j)
+                connected[i] = true
+                connected[j] = true
+            }
+        }
+    }
+    if notes.len() < 2 { return }
+    for i in 0..notes.len() {
+        if connected[i] { continue }
+        let dest: u64 = if i == 0 { 1 } else { 0 }
+        for j in roots.members[top[i]] {
+            if connected[j] { dest = j; break }
+        }
+        notes[i].bridges.push(dest)
+        connected[i] = true
+    }
+}
+
+test "sibling and bridge edges remain separate from backlinks" {
+    let notes: Vec<Note> = [note("A", "F/A.md", ""), note("B", "F/B.md", ""), note("C", "G/C.md", "[[B]]")]
+    rewire(mut notes)
+    assert notes[0].siblings.len() == 1 && notes[0].siblings[0] == 1
+    assert notes[0].bridges.len() == 1 && notes[0].bridges[0] == 2
+    assert notes[0].edges.len() == 0 && notes[2].edges[0] == 1
+}

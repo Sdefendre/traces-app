@@ -58,7 +58,7 @@ fn ask_local(request: ChatRequest) -> Turn needs { std.sys.Process } {
     move failure
 }
 
-fn assistant(inbox: std.sync.Channel<Delivery>, replies: std.sync.Channel<Turn>) needs { std.sys.Process, std.sys.Env } {
+fn assistant(inbox: std.sync.Channel<Delivery>, replies: std.sync.Channel<Turn>) needs { std.sys.Process } {
     loop {
         let request = inbox.recv() catch { _ => break }
         let reply = if request.provider == "Ollama" { ask_local(request.request) } else { remote(request) }

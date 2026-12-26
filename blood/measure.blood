@@ -4,6 +4,8 @@ namespace traces
 fn measure(notes: Vec<Note>, elapsed: u64) needs { std.sys.Clock, std.sys.Stdio } {
     let links: Vec<str> = []
     for item in notes {
+        for dest in item.siblings { links.push("S:${item.path}>${notes[dest].path}") }
+        for dest in item.bridges { links.push("B:${item.path}>${notes[dest].path}") }
         for dest in item.edges { links.push("${item.path}>${notes[dest].path}") }
     }
     let queries: Vec<str> = ["CAFÉ", "tally-17.", "no-such-text", "synthetic", "[[draft0]]"]

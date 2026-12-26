@@ -25,6 +25,12 @@ fn graph(s: State, mut v: ui.View<Msg>) {
         let points: Vec<Vertex> = []
         for i in 0..s.notes.len() { points.push(position(s, i)) }
         for i in 0..s.notes.len() {
+            for dest in s.notes[i].siblings {
+                c.line(points[i].point, points[dest].point, ui.canvas.StrokeStyle { width: 0.3, ink: t.border })
+            }
+            for dest in s.notes[i].bridges {
+                c.line(points[i].point, points[dest].point, ui.canvas.StrokeStyle { width: 0.15, ink: t.border })
+            }
             for dest in s.notes[i].edges {
                 let ink = if i == s.current || dest == s.current { t.accent } else { t.border }
                 c.line(points[i].point, points[dest].point, ui.canvas.StrokeStyle.plain(ink))
@@ -70,4 +76,5 @@ fn wire_note(mut notes: Vec<Note>, id: u64, table: Lookup) {
 fn rewire(mut notes: Vec<Note>) {
     let table = lookup(notes)
     for i in 0..notes.len() { wire_note(mut notes, i, table) }
+    relations(mut notes)
 }

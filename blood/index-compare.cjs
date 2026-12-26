@@ -14,7 +14,7 @@ async function released() {
     const graph = await index.graph()
     const elapsed = process.hrtime.bigint() - start
     const paths = new Map(graph.nodes.map(n => [n.id, n.path]))
-    const edges = graph.edges.filter(e => e.type === 'wiki-link').map(e => paths.get(e.source) + '>' + paths.get(e.target))
+    const edges = graph.edges.map(e => ({'wiki-link':'','folder-sibling':'S:','cross-folder':'B:'}[e.type]) + paths.get(e.source) + '>' + paths.get(e.target))
     const results = []
     const before = process.hrtime.bigint()
     for (let i = 0; i < 10; i++) {
@@ -44,6 +44,21 @@ function compare(n) {
       edges.push(file(i) + '>' + file(target))
       files.push([file(i), content.toLowerCase()])
     }
+    const groups = new Map()
+    for (const name of files.map(([name]) => name).sort()) {
+      const folder = path.dirname(name)
+      if (!groups.has(folder)) groups.set(folder, [])
+      groups.get(folder).push(name)
+    }
+    const dirs = [...groups.values()]
+    dirs.forEach((group, i) => {
+      group.forEach((a, j) => {
+        for (const b of group.slice(j + 1)) edges.push('S:' + a + '>' + b)
+      })
+      for (const other of dirs.slice(i + 1)) {
+        for (let k = 0; k < 3; k++) edges.push('B:' + group[k] + '>' + other[k])
+      }
+    })
     edges.sort()
     const expected = ['café', 'tally-17.', 'no-such-text', 'synthetic', '[[draft0]]'].map(q => files.filter(([, text]) => text.includes(q)).map(([p]) => p).sort())
     const samples = [[], []]

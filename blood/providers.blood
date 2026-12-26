@@ -1,6 +1,6 @@
 namespace traces
 
-struct Delivery { provider: str, request: ChatRequest }
+struct Delivery { key: str, provider: str, request: ChatRequest }
 
 @derive(std.Json)
 struct Choices { choices: Vec<ChatResponse> }
@@ -72,28 +72,23 @@ fn token_ok(value: [u8]) -> bool {
     true
 }
 
-fn remote(job: Delivery) -> Turn needs { std.sys.Process, std.sys.Env } {
+fn remote(job: Delivery) -> Turn needs { std.sys.Process } {
     let model = job.request.model.clone()
     if !token_ok(model) { return unavailable() }
     let url = ""
-    let variable = ""
     let header = "Authorization: Bearer "
     if job.provider == "OpenAI" {
         url = "https://api.openai.com/v1/chat/completions"
-        variable = "TRACES_BLOOD_OPENAI_KEY"
     } else if job.provider == "xAI" {
         url = "https://api.x.ai/v1/chat/completions"
-        variable = "TRACES_BLOOD_XAI_KEY"
     } else if job.provider == "Anthropic" {
         url = "https://api.anthropic.com/v1/messages"
-        variable = "TRACES_BLOOD_ANTHROPIC_KEY"
         header = "x-api-key: "
     } else if job.provider == "Google" {
         url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
-        variable = "TRACES_BLOOD_GOOGLE_KEY"
         header = "x-goog-api-key: "
     } else { return unavailable() }
-    let key = std.sys.Env.var(variable) ?? ""
+    let key = job.key.clone()
     if !token_ok(key) { return unavailable() }
     let cmd = std.sys.command("/usr/bin/curl")
     cmd.env = .Some([])
@@ -132,4 +127,12 @@ test "switching providers never shares local messages" {
         assert s.chat.prompt == "" && s.chat.history.len() == 0
         assert config("X: ", "test", "{}") == "header = \"X: test\"\ndata-binary = \"{}\"\n"
     }
+}
+
+fn selected_key(provider: str) -> str needs { std.sys.Env } {
+    if provider == "OpenAI" { return std.sys.Env.var("TRACES_BLOOD_OPENAI_KEY") ?? "" }
+    if provider == "Anthropic" { return std.sys.Env.var("TRACES_BLOOD_ANTHROPIC_KEY") ?? "" }
+    if provider == "Google" { return std.sys.Env.var("TRACES_BLOOD_GOOGLE_KEY") ?? "" }
+    if provider == "xAI" { return std.sys.Env.var("TRACES_BLOOD_XAI_KEY") ?? "" }
+    ""
 }
