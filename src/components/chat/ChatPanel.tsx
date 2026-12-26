@@ -4,7 +4,7 @@ import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { useUIStore } from '@/stores/ui-store';
 import { useVaultStore } from '@/stores/vault-store';
 import { useEditorStore } from '@/stores/editor-store';
-import { useChatStore, type ChatMessage, type ChatToolCall } from '@/stores/chat-store';
+import { toRequestMessages, useChatStore, type ChatMessage, type ChatToolCall } from '@/stores/chat-store';
 import {
   useSettingsStore,
   ALL_VOICE_OPTIONS,
@@ -329,9 +329,10 @@ export function ChatPanel() {
   // Voice provider — local state so user can switch without going to settings
   const [voiceProvider, setVoiceProvider] = useState<'openai' | 'grok'>(appSettings.voice.voiceProvider ?? 'openai');
 
+  // Swapping mid-session would point "End Session" at the wrong connection and leave the mic live.
   useEffect(() => {
-    setVoiceProvider(appSettings.voice.voiceProvider ?? 'openai');
-  }, [appSettings.voice.voiceProvider]);
+    if (!voiceMode) setVoiceProvider(appSettings.voice.voiceProvider ?? 'openai');
+  }, [appSettings.voice.voiceProvider, voiceMode]);
 
   const formatVoiceTimestamp = useCallback(
     () =>
@@ -801,7 +802,7 @@ The user's current vault is called "${vaultName}" and contains ${fileCount} note
 
     try {
       const data = await electronAPI.chat({
-        messages: [...historyBeforeSend, userMessage].map(({ role, content }) => ({ role, content })),
+        messages: toRequestMessages([...historyBeforeSend, userMessage]),
         provider,
         model: isByoAgentId(provider) ? BYO_DEFAULT_MODEL : model,
         systemPrompt,
@@ -1106,7 +1107,7 @@ The user's current vault is called "${vaultName}" and contains ${fileCount} note
                 type="text"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && handleSubmit()}
+                onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && handleSubmit()}
                 placeholder="Message your Traces..."
                 aria-label="Chat message"
                 className="flex-1 min-w-0 bg-transparent text-[14px] placeholder:text-muted-foreground/60 rounded focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring px-1"

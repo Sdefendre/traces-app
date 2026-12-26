@@ -248,10 +248,18 @@ function isExecutable(filePath: string): boolean {
   }
 }
 
+/** Run a helper that opens a terminal, and fail when it reports that it could not. */
+async function runLauncher(input: Parameters<typeof runCommand>[0]): Promise<void> {
+  const result = await runCommand(input);
+  if (result.exitCode !== 0) {
+    throw new Error(result.stderr.trim() || `${input.command} exited with ${result.exitCode}`);
+  }
+}
+
 async function launchLogin(binary: string, args: string[]): Promise<string> {
   const command = [shellQuote(binary), ...args.map(shellQuote)].join(' ');
   if (process.platform === 'darwin') {
-    await runCommand({
+    await runLauncher({
       command: 'osascript',
       args: ['-e', `tell application "Terminal" to do script ${appleScriptQuote(command)}`],
       timeoutMs: 10_000,
@@ -261,7 +269,7 @@ async function launchLogin(binary: string, args: string[]): Promise<string> {
   }
 
   if (process.platform === 'win32') {
-    await runCommand({
+    await runLauncher({
       command: 'cmd.exe',
       args: ['/c', 'start', '', binary, ...args],
       timeoutMs: 10_000,
@@ -292,11 +300,13 @@ async function launchLogin(binary: string, args: string[]): Promise<string> {
     }
   }
 
-  spawn(binary, args, {
+  const child = spawn(binary, args, {
     detached: true,
     stdio: 'ignore',
     env: sanitizedEnv(),
-  }).unref();
+  });
+  child.on('error', (error) => console.error('Sign-in failed to start:', error));
+  child.unref();
   return 'Sign-in started. Finish it in the browser or terminal, then click Recheck.';
 }
 
@@ -447,11 +457,12 @@ function runCommand(input: {
       reject(new Error(`Timed out after ${Math.round(input.timeoutMs / 1000)}s`));
     }, input.timeoutMs);
 
-    child.stdout.on('data', (chunk: Buffer) => {
-      stdout += chunk.toString('utf8');
+    // setEncoding keeps characters intact when their bytes are split across chunks.
+    child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+      stdout += chunk;
     });
-    child.stderr.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString('utf8');
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+      stderr += chunk;
     });
     child.on('error', (error) => {
       if (settled) return;

@@ -66,6 +66,7 @@
     "scripts/verify-sidebar-editor.ts",
     "scripts/verify-chatgpt-auth.ts",
     "scripts/verify-secret-storage.ts",
+    "scripts/verify-bug-sweep.ts",
     "main/ipc/secret-storage.ts"
   ]
 }

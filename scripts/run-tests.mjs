@@ -22,6 +22,7 @@ const tests = [
   'scripts/.verify-out/scripts/verify-sidebar-editor.js',
   'scripts/.verify-out/scripts/verify-chatgpt-auth.js',
   'scripts/.verify-out/scripts/verify-secret-storage.js',
+  'scripts/.verify-out/scripts/verify-bug-sweep.js',
   'scripts/verify-webmcp.mjs',
 ];
 

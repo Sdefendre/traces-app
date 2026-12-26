@@ -87,6 +87,9 @@ export function AppShell() {
       // Only handle Cmd (Mac) / Ctrl (Win) combos
       if (!(e.metaKey || e.ctrlKey)) return;
 
+      // The editor already used this key (Cmd+F opens its own search, Ctrl+N moves the cursor).
+      if (e.defaultPrevented) return;
+
       // Ignore workspace shortcuts (including Cmd+\) while Settings modal is open.
       if (useUIStore.getState().settingsOpen) return;
 
@@ -197,7 +200,9 @@ export function AppShell() {
             await closeTab(tab.id, { discard: true });
           }
           if (useVaultStore.getState().activeFile === normalized) {
-            useVaultStore.getState().setActiveFile(null);
+            useVaultStore
+              .getState()
+              .setActiveFile(useEditorStore.getState().getActiveTab()?.path ?? null);
           }
           return;
         }
@@ -212,7 +217,12 @@ export function AppShell() {
     });
 
     const unsubQuit = electronAPI.onBeforeQuit(async () => {
-      await flushPendingSettingsSave();
+      try {
+        await flushPendingSettingsSave();
+      } catch (err) {
+        // A failed settings write must not stop unsaved notes from being written.
+        console.error('Failed to save settings before quit:', err);
+      }
       return useEditorStore.getState().saveAllDirty();
     });
 

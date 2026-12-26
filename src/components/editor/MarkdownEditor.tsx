@@ -14,19 +14,13 @@ import { useEditorStore } from '@/stores/editor-store';
 import { useVaultStore } from '@/stores/vault-store';
 import { useSettingsStore } from '@/stores/settings-store';
 import { electronAPI } from '@/lib/electron-api';
-import { basenameWithoutExt, dirnameRelative, normalizeRelativePath } from '@/lib/paths';
+import { extractTitle } from '@/lib/note-title';
+import { basenameWithoutExt, dirnameRelative, normalizeRelativePath, sanitizeNoteName } from '@/lib/paths';
 import { clearPendingRename, markPendingRename } from '@/lib/pending-renames';
 
 interface MarkdownEditorProps {
   tabId: string;
   content: string;
-}
-
-/** First real heading, ignoring lines inside fenced code blocks. */
-function extractTitle(content: string): string | null {
-  const prose = content.replace(/```[\s\S]*?(?:```|$)/g, '');
-  const match = prose.match(/^#\s+(.+)/m);
-  return match ? match[1].trim() : null;
 }
 
 export function MarkdownEditor({ tabId, content }: MarkdownEditorProps) {
@@ -36,6 +30,8 @@ export function MarkdownEditor({ tabId, content }: MarkdownEditorProps) {
   const renameTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const opChainRef = useRef<Promise<void>>(Promise.resolve());
   const applyingExternalRef = useRef(false);
+  // Heading the file name was last in step with. Only a heading the user changes renames the file.
+  const syncedTitleRef = useRef<{ value: string | null }>({ value: null });
   const { setTabContent } = useEditorStore();
   const { files } = useVaultStore();
   const { settings: appSettings } = useSettingsStore();
@@ -90,6 +86,65 @@ export function MarkdownEditor({ tabId, content }: MarkdownEditorProps) {
       });
     };
 
+    // One object per open note, so a rename that finishes after a tab switch
+    // still compares against its own heading.
+    const syncedTitle = { value: extractTitle(content) };
+    syncedTitleRef.current = syncedTitle;
+
+    const renameFromTitle = () =>
+      enqueueOp(async () => {
+        // Flush any pending/dirty save to oldPath first.
+        const preTab = useEditorStore.getState().tabs.find((t) => t.id === tabId);
+        if (!preTab) return;
+        if (preTab.isDirty) {
+          try {
+            await useEditorStore.getState().saveTab(tabId);
+          } catch {
+            // Leave path unchanged when saving the latest content fails.
+            return;
+          }
+        }
+
+        const tab = useEditorStore.getState().tabs.find((t) => t.id === tabId);
+        if (!tab) return;
+
+        const title = extractTitle(tab.content);
+        if (!title || title === syncedTitle.value) return;
+        const sanitized = sanitizeNoteName(title);
+        if (!sanitized) return;
+
+        const normalizedPath = normalizeRelativePath(tab.path);
+        const currentName = basenameWithoutExt(normalizedPath);
+        if (sanitized === currentName) {
+          syncedTitle.value = title;
+          return;
+        }
+
+        const dir = dirnameRelative(normalizedPath);
+        const newPath = dir ? `${dir}/${sanitized}.md` : `${sanitized}.md`;
+        const newKey = newPath.toLowerCase();
+        const taken = useVaultStore.getState().files.some((file) => {
+          const normalized = normalizeRelativePath(file);
+          return normalized.toLowerCase() === newKey && normalized !== normalizedPath;
+        });
+        if (taken) return;
+
+        markPendingRename(normalizedPath);
+        try {
+          await electronAPI.renameFile(normalizedPath, newPath);
+          syncedTitle.value = title;
+          useEditorStore.getState().renameTab(normalizedPath, newPath);
+          if (useEditorStore.getState().activeTabId === tabId) {
+            useVaultStore.getState().setActiveFile(newPath);
+          }
+          await useVaultStore.getState().refreshFiles();
+        } catch (err: unknown) {
+          clearPendingRename(normalizedPath);
+          console.error('Failed to rename note from title:', err);
+          // Title reverts on next reload; tab path unchanged until rename succeeds.
+        }
+      });
+
     const state = EditorState.create({
       doc: content,
       extensions: [
@@ -125,54 +180,7 @@ export function MarkdownEditor({ tabId, content }: MarkdownEditorProps) {
                 clearTimeout(saveTimerRef.current);
                 saveTimerRef.current = undefined;
               }
-              void enqueueOp(async () => {
-                // Flush any pending/dirty save to oldPath first.
-                const preTab = useEditorStore.getState().tabs.find((t) => t.id === tabId);
-                if (!preTab) return;
-                if (preTab.isDirty) {
-                  try {
-                    await useEditorStore.getState().saveTab(tabId);
-                  } catch {
-                    // Leave path unchanged when saving the latest content fails.
-                    return;
-                  }
-                }
-
-                const tab = useEditorStore.getState().tabs.find((t) => t.id === tabId);
-                if (!tab) return;
-
-                const title = extractTitle(tab.content);
-                if (!title) return;
-                const sanitized = title.replace(/[<>:"/\\|?*]/g, '').trim();
-                if (!sanitized) return;
-
-                const normalizedPath = normalizeRelativePath(tab.path);
-                const currentName = basenameWithoutExt(normalizedPath);
-                if (sanitized === currentName) return;
-
-                const dir = dirnameRelative(normalizedPath);
-                const newPath = dir ? `${dir}/${sanitized}.md` : `${sanitized}.md`;
-                const newKey = newPath.toLowerCase();
-                const taken = useVaultStore.getState().files.some((file) => {
-                  const normalized = normalizeRelativePath(file);
-                  return normalized.toLowerCase() === newKey && normalized !== normalizedPath;
-                });
-                if (taken) return;
-
-                markPendingRename(normalizedPath);
-                try {
-                  await electronAPI.renameFile(normalizedPath, newPath);
-                  useEditorStore.getState().renameTab(normalizedPath, newPath);
-                  if (useEditorStore.getState().activeTabId === tabId) {
-                    useVaultStore.getState().setActiveFile(newPath);
-                  }
-                  await useVaultStore.getState().refreshFiles();
-                } catch (err: unknown) {
-                  clearPendingRename(normalizedPath);
-                  console.error('Failed to rename note from title:', err);
-                  // Title reverts on next reload; tab path unchanged until rename succeeds.
-                }
-              });
+              void renameFromTitle();
             }, 1500);
           }
         }),
@@ -188,13 +196,17 @@ export function MarkdownEditor({ tabId, content }: MarkdownEditorProps) {
 
     return () => {
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-      if (renameTimerRef.current) clearTimeout(renameTimerRef.current);
+      const renamePending = renameTimerRef.current !== undefined;
+      clearTimeout(renameTimerRef.current);
+      renameTimerRef.current = undefined;
       const tab = useEditorStore.getState().tabs.find((item) => item.id === tabId);
       if (tab?.isDirty) {
         void flushSave(tabId).catch(() => {
           // saveTab already logs the error and records saveError on the tab.
         });
       }
+      // Leaving within the delay must not drop the rename.
+      if (tab && renamePending) void renameFromTitle();
       view.destroy();
     };
     // Only recreate the CodeMirror view when the tab changes; content and store
@@ -213,6 +225,7 @@ export function MarkdownEditor({ tabId, content }: MarkdownEditorProps) {
         changes: { from: 0, to: current.length, insert: content },
       });
       applyingExternalRef.current = false;
+      syncedTitleRef.current.value = extractTitle(content);
     }
   }, [content]);
 

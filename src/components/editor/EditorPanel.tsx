@@ -5,7 +5,7 @@ import { useEditorStore } from '@/stores/editor-store';
 import { useVaultStore } from '@/stores/vault-store';
 import { useUIStore } from '@/stores/ui-store';
 import { electronAPI } from '@/lib/electron-api';
-import { buildNewNotePath, noteTitleFromName } from '@/lib/paths';
+import { buildNewNotePath, noteTitleFromName, sanitizeNoteName } from '@/lib/paths';
 import { resolveWikiLinkTarget, sanitizeNoteTitle, wikiLinkNoteName } from '@/lib/wiki-links';
 import { computeNoteStats } from '@/lib/note-stats';
 import { SEARCH_NOTES_EVENT } from '@/lib/webmcp';
@@ -139,7 +139,7 @@ export function EditorPanel() {
       setNewName('');
       return;
     }
-    const title = noteTitleFromName(newName).replace(/[<>:"/\\|?*]/g, '').trim();
+    const title = sanitizeNoteName(noteTitleFromName(newName));
     if (!title) {
       setCreating(false);
       setNewName('');
@@ -233,7 +233,7 @@ export function EditorPanel() {
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') void handleCreateNote();
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) void handleCreateNote();
                   if (e.key === 'Escape') {
                     setCreating(false);
                     setNewName('');

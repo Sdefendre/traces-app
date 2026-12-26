@@ -180,6 +180,10 @@ async function persistSettings(settings: AppSettings): Promise<void> {
   }
 }
 
+function logSaveFailure(err: unknown) {
+  console.error('Failed to save settings:', err);
+}
+
 function scheduleSettingsSave(settings: AppSettings, immediate = false) {
   pendingSavePayload = settings;
   if (pendingSaveTimer !== null) {
@@ -189,7 +193,7 @@ function scheduleSettingsSave(settings: AppSettings, immediate = false) {
   if (immediate) {
     const payload = pendingSavePayload;
     pendingSavePayload = null;
-    void persistSettings(payload);
+    persistSettings(payload).catch(logSaveFailure);
     return;
   }
   pendingSaveTimer = setTimeout(() => {
@@ -197,7 +201,7 @@ function scheduleSettingsSave(settings: AppSettings, immediate = false) {
     if (!pendingSavePayload) return;
     const payload = pendingSavePayload;
     pendingSavePayload = null;
-    void persistSettings(payload);
+    persistSettings(payload).catch(logSaveFailure);
   }, SAVE_DEBOUNCE_MS);
 }
 

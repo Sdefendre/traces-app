@@ -15,7 +15,8 @@ export function parseWikiLink(raw: string): ParsedWikiLink {
     return { target: trimmed, display: trimmed };
   }
 
-  const target = trimmed.slice(0, pipe).trim();
+  // Inside tables the pipe is escaped: [[Note\|label]].
+  const target = trimmed.slice(0, pipe).replace(/\\$/, '').trim();
   const display = trimmed.slice(pipe + 1).trim() || target;
   return { target, display };
 }
