@@ -1,0 +1,57 @@
+namespace traces
+
+fn change_body(mut s: State, text: str) {
+    let id = s.current
+    if s.notes[id].body == text { return }
+    if s.notes[id].undo.len() >= 64 {
+        let _ = s.notes[id].undo.remove(0) catch { _ => return }
+    }
+    let previous = s.notes[id].body.clone()
+    s.notes[id].undo.push(move previous)
+    s.notes[id].redo = []
+    index_text(mut s.notes[id], text)
+    refresh_edges(mut s.notes, id)
+    s.revision += 1
+}
+
+fn history_step(mut s: State, forward: bool) {
+    let id = s.current
+    let body = s.notes[id].body.clone()
+    let text = if forward {
+        let n = s.notes[id].redo.len()
+        if n == 0 { return }
+        let val = s.notes[id].redo.remove(n - 1) catch { _ => return }
+        s.notes[id].undo.push(move body)
+        move val
+    } else {
+        let n = s.notes[id].undo.len()
+        if n == 0 { return }
+        let val = s.notes[id].undo.remove(n - 1) catch { _ => return }
+        s.notes[id].redo.push(move body)
+        move val
+    }
+    index_text(mut s.notes[id], text)
+    refresh_edges(mut s.notes, id)
+    s.revision += 1
+}
+
+test "line history is local to a tab and survives save" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("A.md", "one\ntwo")?
+        std.sys.write_text("B.md", "other")?
+        let s = State { notes: load_notes()? }
+        update(mut s, .Insert(1))
+        update(mut s, .Edit { line: 1, value: "[[B]]" })
+        update(mut s, .Save)
+        update(mut s, .Remove(1))
+        assert s.notes[0].body == "one\ntwo"
+        update(mut s, .Open(1))
+        update(mut s, .Undo)
+        assert s.notes[1].body == "other"
+        update(mut s, .Open(0))
+        update(mut s, .Undo)
+        assert !s.notes[0].dirty && s.notes[0].edges.len() == 1
+        update(mut s, .Redo)
+        assert s.notes[0].dirty && s.notes[0].edges.len() == 0
+    }
+}

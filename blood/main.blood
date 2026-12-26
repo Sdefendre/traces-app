@@ -1,6 +1,7 @@
 namespace traces
 
 struct Note { title: str, path: str, body: str, saved: str, parts: Vec<str>, links: Vec<str>,
+    undo: Vec<str> = [], redo: Vec<str> = []
     edges: Vec<u64> = []
     title_key: str, path_key: str, searchable: str,
     dirty: bool = false, opened: bool = false, persisted: bool = true
@@ -19,7 +20,7 @@ struct State {
     zoom: f32 = 1.0
     revision: u64 = 0
 }
-enum Msg { Name { value: str }, Rename, Folder, Archive, Prompt { value: str }, Model { value: str }, Send, Clear, ToggleChat, Poll, Quit, Graph, Rotate(f32), Zoom(f32), Reset, Flush(u64), Open(u64), Close(u64), New, Save, Append, Edit { line: u64, value: str }, Filter { value: str } }
+enum Msg { Undo, Redo, Insert(u64), Remove(u64), Name { value: str }, Rename, Folder, Archive, Prompt { value: str }, Model { value: str }, Send, Clear, ToggleChat, Poll, Quit, Graph, Rotate(f32), Zoom(f32), Reset, Flush(u64), Open(u64), Close(u64), New, Save, Append, Edit { line: u64, value: str }, Filter { value: str } }
 
 fn note(title: str, path: str, text: str) -> Note {
     Note { title_key: normalized(title), path_key: normalized(path), searchable: normalized(text), title: title.clone(), path: path.clone(), parts: lines(text), saved: text.clone(), body: text.clone(), links: wiki(text) }
@@ -64,6 +65,8 @@ fn draw(s: State, mut v: ui.View<Msg>) {
             v.row("toolbar", ui.Box { align: .Center }) { mut v =>
                 v.text("title", active.title, heading)
                 v.space()
+                v.button("undo", "Undo", .Undo)
+                v.button("redo", "Redo", .Redo)
                 v.button("mode", if s.show_graph { "Editor" } else { "Graph" }, .Graph)
                 v.button("save", if active.dirty { "Save *" } else { "Save" }, .Save)
             }
@@ -71,7 +74,11 @@ fn draw(s: State, mut v: ui.View<Msg>) {
             if s.show_graph { graph(s, mut v) } else {
             v.scroll("editor${s.current}", ui.Box { h: .Fill, style: panel }) { mut v =>
                 for line in 0..active.parts.len() {
+                    v.row("row$line", ui.Box { gap: 4.0 }) { mut v =>
                     v.field("line$line", "Line ${line + 1}", active.parts[line], ui.FieldSpec {}, |move val| .Edit { line, value: move val })
+                    v.button("add$line", "+", .Insert(line + 1))
+                    v.button("remove$line", "−", .Remove(line))
+                    }
                 }
                 v.button("append", "Add line", .Append)
             }
@@ -132,18 +139,28 @@ fn update(mut s: State, move msg: Msg) needs { std.sys.Fs } {
         }
         .Reset => { s.yaw = 0.0; s.zoom = 1.0 }
         .Filter { value } => s.query = normalized(value.trim())
+        .Undo => history_step(mut s, false)
+        .Redo => history_step(mut s, true)
+        .Insert(i) => {
+            s.notes[s.current].parts.insert(i, "") catch { _ => return }
+            let text = join(s.notes[s.current].parts)
+            change_body(mut s, text)
+        }
+        .Remove(i) => {
+            let _ = s.notes[s.current].parts.remove(i) catch { _ => return }
+            if s.notes[s.current].parts.len() == 0 { s.notes[s.current].parts.push("") }
+            let text = join(s.notes[s.current].parts)
+            change_body(mut s, text)
+        }
         .Append => {
             let body = "${s.notes[s.current].body}\n"
-            index_text(mut s.notes[s.current], body)
-            refresh_edges(mut s.notes, s.current)
-            s.revision += 1
+            change_body(mut s, body)
         }
         .Edit { line, value } => {
+            if line >= s.notes[s.current].parts.len() { return }
             s.notes[s.current].parts[line] = move value
             let body = join(s.notes[s.current].parts)
-            index_text(mut s.notes[s.current], body)
-            refresh_edges(mut s.notes, s.current)
-            s.revision += 1
+            change_body(mut s, body)
         }
         .Open(i) => open_note(mut s, i)
         .Close(i) => close_note(mut s, i)

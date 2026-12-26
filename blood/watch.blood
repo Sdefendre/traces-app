@@ -94,7 +94,10 @@ fn apply_batch(mut s: State, move batch: Batch) needs { std.sys.Fs } {
             }
             break
         }
-        if !found { s.notes.push(move item) }
+        if !found {
+            let current = std.sys.Fs.read_text(item.path) catch { _ => continue }
+            if current == item.body { s.notes.push(move item) }
+        }
     }
     if s.notes.len() == 0 {
         let blank = fresh(s.notes)
@@ -185,5 +188,16 @@ test "reconcile external changes without dropping drafts" {
         assert s.notes.len() == 1 && s.notes[0].body == "unsaved"
         update(mut s, .Save)
         assert s.error != "" && s.notes[0].dirty
+    }
+}
+
+test "an old scan cannot resurrect a renamed file" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("A.md", "hello")?
+        let s = State { notes: load_notes()?, name: "B" }
+        let stale = difference([], scan()?)
+        rename_active(mut s)
+        apply_batch(mut s, move stale)
+        assert s.notes.len() == 1 && s.notes[0].path == "B.md"
     }
 }
