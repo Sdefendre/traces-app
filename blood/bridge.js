@@ -1,10 +1,14 @@
 'use strict'
 const provider = document.querySelector('#provider')
 const voice = document.querySelector('#voice')
+const openaiVoice = document.querySelector('#openai-voice')
+const grokVoice = document.querySelector('#grok-voice')
 const feedback = document.querySelector('#status')
 const tools = document.querySelector('#tools')
 const audio = document.querySelector('audio')
-const send = (action, value = '') => window.webkit.messageHandlers.traces.postMessage({action, value})
+const send = (action, value = '') => window.webkit.messageHandlers.traces.postMessage(
+  action === 'offer' ? {action, value, voice:openaiVoice.value} : {action, value}
+)
 const lifetime = new AbortController()
 
 async function register() {
@@ -37,6 +41,41 @@ async function register() {
   }
 }
 
+const noteTools = document.querySelector('#note-tools')
+const vault = {
+  type:'function', name:'vault',
+  description:'Request one reviewed note operation. Use exact relative paths, text for query, write content or old passage, replacement for new passage. Supply empty strings for unused fields. Delete archives.',
+  parameters:{type:'object', properties:{
+    operation:{type:'string',enum:['list','search','read','write','edit','delete']},
+    path:{type:'string'},text:{type:'string'},replacement:{type:'string'}
+  }, required:['operation','path','text','replacement']}
+}
+async function reviewCall(session, channel, event) {
+  if (session !== current || !session.tools || event.name !== 'vault' ||
+      typeof event.call_id !== 'string' || typeof event.arguments !== 'string') return
+  let output = 'Request declined or unavailable.'
+  if (!session.reviewing) {
+    session.reviewing = true
+    feedback.textContent = 'Review the request in Traces.'
+    try {
+      const result = await send(session.source,event.arguments)
+      if (typeof result?.output === 'string') output = result.output
+    } catch {
+      // The panel may have closed while the user reviewed the request.
+    } finally {
+      session.reviewing = false
+      if (current === session) feedback.textContent = 'Connected'
+    }
+  }
+  if (current !== session) return
+  try {
+    channel.send(JSON.stringify({type:'conversation.item.create',item:{
+      type:'function_call_output',call_id:event.call_id,output
+    }}))
+    channel.send(JSON.stringify({type:'response.create'}))
+  } catch { stop('Disconnected') }
+}
+
 let current
 function stop(message = '') {
   const session = current
@@ -51,15 +90,15 @@ function stop(message = '') {
     send('stop').catch(() => {})
   }
   audio.srcObject = null
-  provider.disabled = false
+  noteTools.disabled = provider.disabled = openaiVoice.disabled = grokVoice.disabled = false
   voice.textContent = 'Start voice'
   feedback.textContent = message
 }
 
 async function toggle() {
   if (current) return stop()
-  const session = current = {}
-  provider.disabled = true
+  const session = current = {tools:noteTools.checked, source:provider.value === 'Grok' ? 'voice-grok' : 'voice-openai'}
+  noteTools.disabled = provider.disabled = openaiVoice.disabled = grokVoice.disabled = true
   voice.textContent = 'Stop voice'
   feedback.textContent = 'Connecting…'
   try {
@@ -77,7 +116,17 @@ async function toggle() {
       if (['failed','closed','disconnected'].includes(peer.connectionState)) stop('Disconnected')
     }
     stream.getTracks().forEach(track => peer.addTrack(track, stream))
-    peer.createDataChannel('oai-events')
+    const channel = peer.createDataChannel('oai-events')
+    if (session.tools) {
+      channel.onopen = () => {
+        if (session === current) channel.send(JSON.stringify({type:'session.update',session:{type:'realtime',tools:[vault]}}))
+      }
+      channel.onmessage = event => {
+        let data
+        try { data = JSON.parse(event.data) } catch { return }
+        if (data.type === 'response.function_call_arguments.done') void reviewCall(session, channel, data)
+      }
+    }
     await peer.setLocalDescription(await peer.createOffer())
     if (current !== session) return
     const sdp = await send('offer', peer.localDescription.sdp)
@@ -88,6 +137,8 @@ async function toggle() {
 }
 
 function availability() {
+  document.querySelector('#openai-choice').hidden = provider.value === 'Grok'
+  document.querySelector('#grok-choice').hidden = provider.value !== 'Grok'
   const supported = provider.value === 'Grok' ? window.AudioContext && window.WebSocket : window.RTCPeerConnection
   voice.disabled = !(navigator.mediaDevices?.getUserMedia && supported)
   feedback.textContent = voice.disabled ? 'Voice unavailable in this browser.' : ''
@@ -122,7 +173,7 @@ async function grok(session) {
   socket.onopen = () => {
     if (current !== session) return
     clearTimeout(session.timer)
-    socket.send(JSON.stringify({type:'session.update',session:{voice:'Ara',turn_detection:{type:'server_vad'}}}))
+    socket.send(JSON.stringify({type:'session.update',session:{tools:session.tools ? [vault] : [],voice:grokVoice.value,turn_detection:{type:'server_vad'}}}))
     const processor = session.processor = ctx.createScriptProcessor(4096,1,1)
     processor.onaudioprocess = event => {
       if (current === session && socket.readyState === 1 && socket.bufferedAmount < 262144) {
@@ -137,6 +188,7 @@ async function grok(session) {
     if (current !== session) return
     try {
       const data = JSON.parse(event.data)
+      if (data.type === 'response.function_call_arguments.done') return void reviewCall(session, socket, data)
       if (data.type === 'error') return fail()
       if (data.type === 'input_audio_buffer.speech_started') {
         for (const source of playing) source.stop()

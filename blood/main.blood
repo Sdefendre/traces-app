@@ -24,6 +24,7 @@ struct State {
     name: str = ""
     confirm: str = ""
     chat: Chat = Chat {}
+    voice: VoiceReview = VoiceReview {}
     show_chat: bool = false
     light: bool = false
     composition: str = ""
@@ -55,7 +56,7 @@ struct State {
     zoom: f32 = 1.0
     revision: u64 = 0
 }
-enum Msg { GraphStart, AccentEdges, ToggleFind, Needle { value: str }, Replacement { value: str }, Find(bool), Replace(bool), NodeSize, LineWidth, Speed, Recover, Compose { text: str }, Transition, Hover(f32, f32), SignIn, Tools, ApproveTool, DiscardTool, ShareTool, ShowBrowser, TitleTimer(u64), Complete(u64), LowPower, Spin, Resize(bool, ui.DragEvent), Editor, Write { value: str }, Navigate(ui.KeyIn, ui.Mods), Place(u64, bool), Extend(u64), StopSelection, Paste, Copy(bool), SelectAll, Follow { target: str }, Collapse { path: str }, Provider, Files, Settings, Dismiss, Theme, Font(f32), SetLayout(Layout), Shape, Pick(f32, f32), Preview, Undo, Redo, Insert(u64), Remove(u64), Name { value: str }, Rename, Folder, Archive, Prompt { value: str }, Model { value: str }, Send, Clear, ToggleChat, Poll, Quit, Graph, Rotate(f32), Zoom(f32), Reset, Flush(u64), Open(u64), Close(u64), New, Save, Append, Edit { line: u64, value: str }, Filter { value: str } }
+enum Msg { RunVoice, SendVoice, RejectVoice, GraphStart, AccentEdges, ToggleFind, Needle { value: str }, Replacement { value: str }, Find(bool), Replace(bool), NodeSize, LineWidth, Speed, Recover, Compose { text: str }, Transition, Hover(f32, f32), SignIn, Tools, ApproveTool, DiscardTool, ShareTool, ShowBrowser, TitleTimer(u64), Complete(u64), LowPower, Spin, Resize(bool, ui.DragEvent), Editor, Write { value: str }, Navigate(ui.KeyIn, ui.Mods), Place(u64, bool), Extend(u64), StopSelection, Paste, Copy(bool), SelectAll, Follow { target: str }, Collapse { path: str }, Provider, Files, Settings, Dismiss, Theme, Font(f32), SetLayout(Layout), Shape, Pick(f32, f32), Preview, Undo, Redo, Insert(u64), Remove(u64), Name { value: str }, Rename, Folder, Archive, Prompt { value: str }, Model { value: str }, Send, Clear, ToggleChat, Poll, Quit, Graph, Rotate(f32), Zoom(f32), Reset, Flush(u64), Open(u64), Close(u64), New, Save, Append, Edit { line: u64, value: str }, Filter { value: str } }
 
 fn note(title: str, path: str, text: str) -> Note {
     let parts = lines(text)
@@ -137,7 +138,9 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                 v.text("error", s.error, muted)
                 if active.dirty { v.button("recover", "Save draft as new note", .Recover) }
             }
-            if s.show_chat && (s.chat.pending is .Some(_) || s.chat.result != "") {
+            if s.voice.ticket != 0 {
+                voice_review(s.voice, v.width() - s.left_width - s.right_width - 96.0, mut v)
+            } else if s.show_chat && (s.chat.pending is .Some(_) || s.chat.result != "") {
                 let width = v.width() - s.left_width - s.right_width - 96.0
                 tool_review(s.chat, width, mut v)
             } else if s.show_graph { graph(s, mut v) } else if s.reading { preview(active, s.light, mut v) } else {
@@ -232,6 +235,9 @@ fn update(mut s: State, move msg: Msg) needs { std.sys.Fs } {
         .Folder => make_folder(mut s)
         .Archive => archive(mut s)
         .SignIn => {}
+        .RunVoice => {}
+        .SendVoice => {}
+        .RejectVoice => {}
         .ShowBrowser => {}
         .Send => {}
         .ShareTool => {}

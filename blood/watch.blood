@@ -148,7 +148,17 @@ fn desktop(mut s: State, initial: Vec<Stamp>) needs { std.sys.Fs, std.sys.Proces
             },
             { _win, state, mut v => draw(state, mut v) },
             { mut state, move msg, mut cmds =>
-                if msg is .SignIn {
+                if msg is .RunVoice || msg is .SendVoice || msg is .RejectVoice {
+                    if state.voice.ticket == 0 || Browser.voice_request() != state.voice.ticket {
+                        state.voice = VoiceReview {}
+                        return
+                    }
+                    if msg is .RunVoice { run_voice(mut state); return }
+                    if msg is .SendVoice && state.voice.pending is .None {
+                        Browser.reply(std.json.encode(VoiceOutput { output: state.voice.output.clone() }))
+                    } else { Browser.reply("{}") }
+                    state.voice = VoiceReview {}
+                } else if msg is .SignIn {
                     if state.chat.provider == 8 && !state.chat.busy {
                         if Account.status() > 0 { Account.logout() } else { Account.login() }
                         state.chat.account = Account.status()

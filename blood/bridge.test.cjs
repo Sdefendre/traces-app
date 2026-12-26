@@ -4,12 +4,13 @@ const vm = require('node:vm')
 const source = require('node:fs').readFileSync(__dirname + '/bridge.js', 'utf8')
 
 async function load({supported=true, fail=false} = {}) {
-  const elements = { '#provider':{value:'OpenAI'}, '#voice':{disabled:true}, '#tools':{}, '#status':{}, audio:{} }
-  const tools = new Map(), messages = []
+  const elements = { '#note-tools':{checked:false}, '#openai-choice':{}, '#grok-choice':{}, '#openai-voice':{value:'verse'}, '#grok-voice':{value:'Ara'}, '#provider':{value:'OpenAI'}, '#voice':{disabled:true}, '#tools':{}, '#status':{}, audio:{} }
+  const tools = new Map(), messages = [], offers = []
   let stopped = 0, closed = 0, leave
+  const channel = {sent:[],send(value){this.sent.push(JSON.parse(value))}}
   class Peer {
     addTrack() {}
-    createDataChannel() {}
+    createDataChannel() { return channel }
     createOffer() { return {sdp:'v=0'} }
     setLocalDescription(d) { this.localDescription = d }
     setRemoteDescription(d) { assert.equal(d.sdp,'answer') }
@@ -30,6 +31,8 @@ async function load({supported=true, fail=false} = {}) {
     addEventListener(name, action) { if(name === 'pagehide') leave = action },
     webkit:{messageHandlers:{traces:{async postMessage(msg) {
       messages.push(msg.action)
+      if (msg.action === 'offer') offers.push(msg.voice)
+      if (msg.action === 'voice-openai') return {output:'approved synthetic result'}
       if (fail) throw Error('mock')
       return msg.action === 'offer' ? 'answer' : msg.value
     }}}}
@@ -37,7 +40,7 @@ async function load({supported=true, fail=false} = {}) {
   context.window = context
   vm.runInNewContext(source, context)
   await new Promise(resolve => setImmediate(resolve))
-  return {context, elements, tools, messages, leave, cleanup:()=>[stopped,closed]}
+  return {context, channel, elements, tools, messages, offers, leave, cleanup:()=>[stopped,closed]}
 }
 
 test('tool lifecycle and explicit voice start', async () => {
@@ -91,8 +94,12 @@ test('Grok streams little-endian PCM, interrupts playback and closes the socket'
     createBufferSource() { return {connect(){},start(){},stop(){stopped=true}} }
   }
   app.elements['#provider'].value = 'Grok'
+  app.elements['#provider'].onchange()
+  assert.equal(app.elements['#openai-choice'].hidden,true)
+  app.elements['#grok-voice'].value = 'Eve'
   await app.elements['#voice'].onclick()
   socket.onopen()
+  assert.equal(sent[0].session.voice,'Eve')
   processor.onaudioprocess({inputBuffer:{getChannelData:()=>[-1,0,1]}})
   assert.equal(sent[1].audio, Buffer.from([0,128,0,0,255,127]).toString('base64'))
   socket.onmessage({data:JSON.stringify({type:'response.audio.delta',delta:sent[1].audio})})
@@ -102,4 +109,37 @@ test('Grok streams little-endian PCM, interrupts playback and closes the socket'
   app.leave()
   assert.equal(socket.readyState,3)
   assert.deepEqual(app.cleanup(),[1,0])
+})
+
+test('selected OpenAI voice goes with the offer and is locked only during capture', async () => {
+  const app = await load()
+  const choice = app.elements['#openai-voice']
+  choice.value = 'sage'
+  await app.elements['#voice'].onclick()
+  assert.deepEqual(app.offers,['sage'])
+  assert.equal(choice.disabled,true)
+  await app.elements['#voice'].onclick()
+  assert.equal(choice.disabled,false)
+})
+
+test('voice vault access requires opt-in and returns only the reviewed result', async () => {
+  const app = await load()
+  await app.elements['#voice'].onclick()
+  assert.equal(app.channel.onmessage,undefined)
+  await app.elements['#voice'].onclick()
+  app.elements['#note-tools'].checked = true
+  await app.elements['#voice'].onclick()
+  app.channel.onopen()
+  assert.equal(app.channel.sent[0].session.tools[0].name,'vault')
+  const event = {data:JSON.stringify({type:'response.function_call_arguments.done',
+    name:'vault',call_id:'A',arguments:'{"operation":"list","path":"","text":"","replacement":""}'})}
+  app.channel.onmessage(event)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(app.messages.at(-1),'voice-openai')
+  assert.equal(app.channel.sent[1].item.output,'approved synthetic result')
+  assert.equal(app.channel.sent[1].item.call_id,'A')
+  assert.equal(app.channel.sent[2].type,'response.create')
+  app.leave()
+  app.channel.onmessage(event)
+  assert.equal(app.messages.at(-1),'stop')
 })

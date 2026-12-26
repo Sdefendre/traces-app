@@ -9,6 +9,14 @@ body {margin:24px} h1{font-size:18px} button {padding:7px 18px;font:inherit}
 </style>
 <h1>Voice</h1>
 <label>Provider <select id="provider"><option>OpenAI</option><option>Grok</option></select></label>
+<label id="openai-choice">Voice <select id="openai-voice">
+<option>alloy</option><option>ash</option><option>ballad</option><option>coral</option>
+<option>echo</option><option>sage</option><option>shimmer</option><option selected>verse</option>
+</select></label>
+<label id="grok-choice" hidden>Voice <select id="grok-voice">
+<option>Ara</option><option>Rex</option><option>Sal</option><option>Eve</option><option>Leo</option>
+</select></label>
+<p><label><input type="checkbox" id="note-tools"> Allow note requests for review</label></p>
 <p>Start sends microphone audio to the selected provider. Usage charges may apply.</p>
 <button id="voice" disabled>Start voice</button>
 <p role="status" id="status"></p>

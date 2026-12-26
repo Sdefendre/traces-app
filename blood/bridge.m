@@ -6,11 +6,13 @@ typedef void (^Reply)(id, NSString *);
 @property(nonatomic,strong) NSWindow *window;
 @property(nonatomic,strong) WKWebView *view;
 @property(nonatomic,strong) NSData *pending;
+@property(nonatomic) uint64_t voiceRequest;
 @property(nonatomic,copy) Reply reply;
 @property(nonatomic,strong) NSURLSessionDataTask *call;
 @end
 
 static TracesPanel *panel;
+static uint64_t sequence;
 
 @implementation TracesPanel
 - (void)webView:(WKWebView *)view decidePolicyForNavigationAction:(WKNavigationAction *)action
@@ -41,6 +43,12 @@ static TracesPanel *panel;
     if ([action isEqual:@"stop"]) {
         [self.call cancel];
         self.call = nil;
+        if (self.voiceRequest) {
+            self.voiceRequest = 0;
+            self.pending = nil;
+            self.reply(nil, @"Voice stopped");
+            self.reply = nil;
+        }
         return reply(@YES, nil);
     }
     if ([action isEqual:@"grok"]) {
@@ -72,12 +80,16 @@ static TracesPanel *panel;
         NSString *key = NSProcessInfo.processInfo.environment[@"TRACES_BLOOD_OPENAI_KEY"];
         if (!key.length || self.call || ![value hasPrefix:@"v=0"] || value.length > 131072)
             return reply(nil, @"Check OpenAI configuration");
+        NSString *voice = message.body[@"voice"];
+        if (![voice isKindOfClass:NSString.class] ||
+            ![@[@"alloy", @"ash", @"ballad", @"coral", @"echo", @"sage", @"shimmer", @"verse"] containsObject:voice])
+            return reply(nil, @"Invalid voice");
         NSString *boundary = NSUUID.UUID.UUIDString;
         NSString *body = [NSString stringWithFormat:
             @"--%@\r\nContent-Disposition: form-data; name=\"sdp\"\r\n\r\n%@\r\n"
              "--%@\r\nContent-Disposition: form-data; name=\"session\"\r\n\r\n"
-             "{\"type\":\"realtime\",\"model\":\"gpt-realtime\"}\r\n--%@--\r\n",
-            boundary, value, boundary, boundary];
+             "{\"type\":\"realtime\",\"model\":\"gpt-realtime\",\"audio\":{\"output\":{\"voice\":\"%@\"}}}\r\n--%@--\r\n",
+            boundary, value, boundary, voice, boundary];
         NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:
             [NSURL URLWithString:@"https://api.openai.com/v1/realtime/calls"]];
         req.HTTPMethod = @"POST";
@@ -99,6 +111,13 @@ static TracesPanel *panel;
         [session finishTasksAndInvalidate];
         return;
     }
+    BOOL voiceTool = [action isEqual:@"voice-openai"] || [action isEqual:@"voice-grok"];
+    if (voiceTool && !self.reply && value.length <= 65536) {
+        self.voiceRequest = ++sequence;
+        self.pending = [NSJSONSerialization dataWithJSONObject:message.body options:0 error:nil];
+        self.reply = reply;
+        return;
+    }
     if (self.reply || value.length > 4096 ||
         !([action isEqual:@"search-notes"] || [action isEqual:@"open-note"]))
         return reply(nil, @"Tool busy or invalid");
@@ -116,7 +135,7 @@ void traces_show(void) {
     config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
     config.mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeNone;
     [config.userContentController addScriptMessageHandlerWithReply:panel contentWorld:WKContentWorld.pageWorld name:@"traces"];
-    NSRect rect = NSMakeRect(0,0,410,310);
+    NSRect rect = NSMakeRect(0,0,430,355);
     panel.view = [[WKWebView alloc] initWithFrame:rect configuration:config];
     panel.view.navigationDelegate = panel;
     panel.window = [[NSWindow alloc] initWithContentRect:rect styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
@@ -129,12 +148,14 @@ void traces_show(void) {
     [panel.view loadFileURL:url allowingReadAccessToURL:url.URLByDeletingLastPathComponent];
 }
 
+uint64_t traces_voice_request(void) { return panel.voiceRequest; }
 uint64_t traces_size(void) { return panel.pending.length; }
 void traces_read(uint8_t *buf, uint64_t len) {
     if (len == panel.pending.length) [panel.pending getBytes:buf length:len];
 }
 void traces_reply(const uint8_t *bytes, uint64_t len) {
     Reply reply = panel.reply;
+    panel.voiceRequest = 0;
     panel.pending = nil;
     panel.reply = nil;
     if (reply) reply([NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:bytes length:len] options:0 error:nil], nil);

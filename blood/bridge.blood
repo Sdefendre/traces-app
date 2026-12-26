@@ -2,6 +2,7 @@ namespace traces
 
 extern service Browser {
     fn show() = "traces_show"
+    fn voice_request() -> u64 = "traces_voice_request"
     fn size() -> u64 = "traces_size"
     fn read(mut data: [u8]) = "traces_read"
     fn reply(data: [u8]) = "traces_reply"
@@ -45,12 +46,24 @@ fn browser_tool(mut s: State, input: ToolInput) -> str {
 }
 
 fn poll_browser(mut s: State) needs { Browser } {
+    let ticket = Browser.voice_request()
+    if s.voice.ticket != 0 {
+        if s.voice.ticket == ticket { return }
+        s.voice = VoiceReview {}
+    }
     let n = Browser.size()
     if n == 0 { return }
     provide { std.mem.Arena } {
         let buf: [u8] = std.slice.new<u8>(n, 0u8)
         Browser.read(mut buf)
         let input = std.json.decode<ToolInput>(std.text.from_utf8_lossy(buf)) catch { _ => { Browser.reply("{}"); return } }
+        if ticket != 0 {
+            let proposal = std.json.decode<VaultAction>(input.value) catch { _ => { Browser.reply("{}"); return } }
+            let provider = if input.action == "voice-grok" { "Grok" } else { "OpenAI" }
+            let snapshot = tool_snapshot(s, proposal.path)
+            s.voice = VoiceReview { ticket, provider: provider.clone(), original: move snapshot, pending: .Some(move proposal) }
+            return
+        }
         Browser.reply(browser_tool(mut s, input))
     }
 }
@@ -64,4 +77,65 @@ test "browser tools only return paths and names and reject ambiguous opens" {
     assert !std.json.decode<OpenReply>(ambiguous)?.opened
     let _ = browser_tool(mut s, ToolInput { action: "open-note", value: "Plans/Day.md" })
     assert s.current == 1
+}
+
+struct VoiceReview {
+    ticket: u64 = 0
+    provider: str = ""
+    pending: Option<VaultAction> = .None
+    original: Option<str> = .None
+    output: str = ""
+}
+@derive(std.Json)
+struct VoiceOutput { output: str }
+
+fn run_voice(mut s: State) needs { std.sys.Fs } {
+    if s.voice.pending is .Some(action) {
+        let copy = action.clone()
+        let changed = tool_snapshot(s, copy.path) != s.voice.original
+        s.voice.pending = .None
+        s.voice.original = .None
+        if changed { s.voice.output = "Note changed during review."; return }
+        s.voice.output = tool_result(mut s, copy)
+    }
+}
+
+fn voice_review(review: VoiceReview, width: f32, mut v: ui.View<Msg>) {
+    v.label("${review.provider} voice")
+    let text = review.output.clone()
+    v.row("voice-actions", ui.Box { gap: 8.0 }) { mut v =>
+        if review.pending is .Some(action) {
+            v.button("run-voice", if action.operation == "delete" { "Archive" } else { "Run locally" }, .RunVoice)
+        } else { v.button("send-voice", "Send result to ${review.provider}", .SendVoice) }
+        v.button("reject-voice", "Discard", .RejectVoice)
+    }
+    if review.pending is .Some(action) {
+        text = "${action.operation} ${action.path}\n\n${action.text}"
+        if action.operation == "edit" { text.push("\n\nReplace with\n${action.replacement}") }
+    }
+    let rows = fragments(text, 9.0, if width > 120.0 { width } else { 120.0 })
+    let style = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_MONO) })
+    v.scroll("voice-review", ui.Box { h: .Fill }) { mut v =>
+        for i in 0..rows.len() {
+            v.text("voice$i", slice_text(text, rows[i].start, rows[i].end), style)
+        }
+    }
+}
+
+test "voice review is independent from chat and stale writes are refused" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("A.md", "old")?
+        let s = State { notes: load_notes()? }
+        let action = VaultAction { operation: "write", path: "A.md", text: "new", replacement: "" }
+        s.voice = VoiceReview { ticket: 1, pending: .Some(action.clone()), original: .Some("old") }
+        change_body(mut s, "typing")
+        run_voice(mut s)
+        assert s.voice.output == "Note changed during review."
+        assert std.sys.Fs.read_text("A.md")? == "old"
+        change_body(mut s, "old")
+        s.voice = VoiceReview { ticket: 2, pending: .Some(action.clone()), original: .Some("old") }
+        run_voice(mut s)
+        assert std.sys.Fs.read_text("A.md")? == "new"
+        assert s.voice.pending is .None && s.chat.result == ""
+    }
 }
