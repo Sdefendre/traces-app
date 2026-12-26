@@ -57,11 +57,11 @@ if CommandLine.arguments.contains("--smoke") {
     print("Native window opened with 2048 nested notes")
     exit(0)
 }
-for count in [16, 256] {
+for count in [16, 256, 2048] {
     var times = [[Double](), [Double]()]
     for run in 0..<8 {
         for id in (run % 2 == 0 ? [0, 1] : [1, 0]) {
-            let ms = try launch(id, count)
+            let ms = try launch(id, count, nested: count == 2048)
             if run > 0 { times[id].append(ms) }
         }
     }

@@ -1,7 +1,7 @@
 # Traces Blood comparison
 
 This is an Apple Silicon prototype on the rewrite branch. Blood owns the desktop UI, vault, and application state. A small Objective-C
-and JavaScript bridge hosts WebKit for WebMCP and OpenAI voice. Swift and Node are used only by external comparison harnesses. The production app
+and JavaScript bridge hosts WebKit for WebMCP and OpenAI or Grok voice. Swift and Node are used only by external comparison harnesses. The production app
 and installer are unchanged.
 
 ## Try it with disposable notes
@@ -78,10 +78,11 @@ note in Blood. The tool replies contain paths and names, never note bodies.
 No browser experiment flags are required or changed. A WebKit build without
 the experimental API displays an unavailable status.
 
-Start voice explicitly requests microphone access and sends audio to OpenAI.
-It requires a WebKit build with WebRTC and media capture plus a configured
-TRACES_BLOOD_OPENAI_KEY. Calls can incur charges. The host exchanges SDP
-with OpenAI via the Realtime calls endpoint. The page receives no API key.
+Start voice requests microphone access and sends audio to the selected provider.
+OpenAI uses WebRTC with TRACES_BLOOD_OPENAI_KEY. Grok uses a 24 kHz PCM
+WebSocket stream with TRACES_BLOOD_XAI_KEY. The host exchanges SDP with
+OpenAI or requests a short-lived Grok session token. The page receives no
+long-lived API key. Calls can incur charges.
 Stop voice or close the panel to end capture. The automated tests use
 synthetic browser APIs and a WebKit message round trip without capturing
 audio or starting a paid session.
@@ -131,7 +132,7 @@ The branch workflow verifies Blood 0.0.23 and the published Electron v0.2.3
 ZIP by SHA-256. It runs the Blood tests, builds the release executable, then
 runs `swift compare.swift` with TracesBlood and Traces.app in the working
 directory on the same macOS runner. Each launch receives a fresh profile and
-synthetic Markdown files. The two programs alternate order. Each measurement
+synthetic Markdown files. The 16 and 256 note sets are flat. The 2,048 note set uses 64 folders. The two programs alternate order. Each measurement
 ends at the first visible, normal-layer window at least 600 by 400 points
 belonging to that launch. One warm-up pair is excluded per size. The log
 contains the seven samples and median in milliseconds for each build and size.
@@ -154,7 +155,7 @@ window. A full replacement decision requires equivalent functionality.
 - Side panels can be resized. The graph supports rotation and a low-power
   setting that suspends rotation and hides folder edges. Particle transitions,
   settings coverage and rendering still differ from Electron.
-- Account sign-in, live API tool verification, live voice verification, Grok voice,
+- Account sign-in, live API tool verification, live voice verification,
   end-to-end WebMCP agent verification,
   recovery, live CLI/provider validation and production distribution remain open.
 

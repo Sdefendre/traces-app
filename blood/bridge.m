@@ -43,6 +43,31 @@ static TracesPanel *panel;
         self.call = nil;
         return reply(@YES, nil);
     }
+    if ([action isEqual:@"grok"]) {
+        NSString *key = NSProcessInfo.processInfo.environment[@"TRACES_BLOOD_XAI_KEY"];
+        if (!key.length || self.call) return reply(nil, @"Check xAI configuration");
+        NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:
+            [NSURL URLWithString:@"https://api.x.ai/v1/realtime/client_secrets"]];
+        req.HTTPMethod = @"POST";
+        req.HTTPBody = [NSJSONSerialization dataWithJSONObject:@{@"expires_after":@{@"seconds":@300}} options:0 error:nil];
+        [req setValue:[@"Bearer " stringByAppendingString:key] forHTTPHeaderField:@"Authorization"];
+        [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+        NSURLSession *session = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration];
+        self.call = [session dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (error.code != NSURLErrorCancelled) self.call = nil;
+                NSInteger status = [(NSHTTPURLResponse *)response statusCode];
+                id json = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+                NSString *token = [json isKindOfClass:NSDictionary.class] ? json[@"value"] ?: json[@"client_secret"] : nil;
+                if (!error && status >= 200 && status < 300 && [token isKindOfClass:NSString.class] && token.length)
+                    reply(token, nil);
+                else reply(nil, @"Grok connection failed");
+            });
+        }];
+        [self.call resume];
+        [session finishTasksAndInvalidate];
+        return;
+    }
     if ([action isEqual:@"offer"]) {
         NSString *key = NSProcessInfo.processInfo.environment[@"TRACES_BLOOD_OPENAI_KEY"];
         if (!key.length || self.call || ![value hasPrefix:@"v=0"] || value.length > 131072)
@@ -91,7 +116,7 @@ void traces_show(void) {
     config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
     config.mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeNone;
     [config.userContentController addScriptMessageHandlerWithReply:panel contentWorld:WKContentWorld.pageWorld name:@"traces"];
-    NSRect rect = NSMakeRect(0,0,410,260);
+    NSRect rect = NSMakeRect(0,0,410,310);
     panel.view = [[WKWebView alloc] initWithFrame:rect configuration:config];
     panel.view.navigationDelegate = panel;
     panel.window = [[NSWindow alloc] initWithContentRect:rect styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
