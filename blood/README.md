@@ -60,11 +60,11 @@ swift compare.swift
 
 The Node harness launches the published Electron executable in Node mode
 and loads its packaged vault worker. It compares that worker with the native
-executable's headless index mode. It checks the full set of wiki edges and
-all 50 search result sets against a generated oracle for 256 and 2,048 notes.
+executable's headless index mode. It checks the full sets of wiki, sibling and
+cross-folder edges plus all 50 search result sets against a generated oracle for 256 and 2,048 notes.
 Results exclude process startup. Cold index includes launching Electron's
-worker and building its additional folder relationships. Blood computes only
-wiki edges. Warm search includes worker messaging on Electron. The fixtures
+worker. Both build folder relationships. The comparison checks edge
+endpoints and types, excluding display names, weights, styling and layout. Warm search includes worker messaging on Electron. The fixtures
 exercise fenced and inline code, mixed case, Unicode and literal punctuation.
 They do not establish general Markdown, Unicode or UI parity.
 
@@ -89,7 +89,7 @@ window. A full replacement decision requires equivalent functionality.
 - The native editor uses line fields. Block preview, tabs, undo/redo, cached
   search, reading stats and wiki navigation cover only part of CodeMirror's behavior.
 - The four graph layouts use a perspective canvas. Rendering, interaction,
-  particle transitions and folder relationships differ from the release.
+  particle transitions and edge styling differ from the release.
 - Full file tree, vault chooser, full preferences, flexible panel layout,
   recovery and accessibility testing remain open.
 - Live provider verification, account authentication, tool calls, CLI agents, realtime
@@ -109,3 +109,25 @@ on commit `a3aead0` passed all five Blood tests. Median first-window times:
 The runner reported 727,496 KiB for the Electron bundle and 1,636 KiB for
 the Blood executable with `du -sk`. This compares a complete distribution
 to a partial implementation. Keep v0.2.3 for normal work.
+
+## Expanded comparison
+
+[Run 51880968227](https://github.com/Sdefendre/traces-app/actions/runs/51880968227)
+on commit `25dc57d` passed 18 tests, the native window smoke check, and all
+synthetic result checks on macOS arm64. Medians in milliseconds follow.
+
+| Work | Notes | Electron v0.2.3 | Blood |
+| --- | ---: | ---: | ---: |
+| First visible window | 16 | 960.3 | 319.5 |
+| First visible window | 256 | 965.7 | 310.4 |
+| Index and graph | 256 | 109.0 | 12.6 |
+| Index and graph | 2,048 | 585.0 | 105.2 |
+| 50 warm searches | 256 | 27.6 | 13.1 |
+| 50 warm searches | 2,048 | 216.6 | 170.0 |
+
+The larger fixture has 2,048 wiki edges, 31,744 sibling edges, and 6,048
+bridges. Both programs matched all 39,840 typed endpoints and every query's
+expected file set. The 50 searches repeat five queries ten times. The larger
+warm-search samples overlap. The comparison measures two implementations
+with different threading and metadata work. It cannot isolate language speed.
+Keep the published app for normal work until the missing workflows are covered.
