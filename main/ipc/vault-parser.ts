@@ -76,7 +76,26 @@ export function parseNote(content: string): NoteMetadata {
   return { fileSize: content.length, targets };
 }
 
-export function buildGraph(files: string[], notes: ReadonlyMap<string, NoteMetadata>): GraphData {
+// Transfer dense folder edges as offsets. Only wiki and orphan edges need
+// structured cloning between the index worker and the Electron main process.
+export interface FolderEdges { ids: Uint32Array; siblingEnd: number; offset: number }
+
+export function expandFolders(graph: GraphData, { ids, siblingEnd, offset }: FolderEdges) {
+  const tail = graph.edges.splice(offset);
+  for (let i = 0; i < ids.length; i += 2) {
+    const sibling = i < siblingEnd;
+    graph.edges.push({
+      source: graph.nodes[ids[i]].id, target: graph.nodes[ids[i + 1]].id,
+      type: sibling ? 'folder-sibling' : 'cross-folder', strength: sibling ? 0.3 : 0.15,
+    });
+  }
+  for (const edge of tail) graph.edges.push(edge);
+}
+
+export function buildGraph(
+  files: string[], notes: ReadonlyMap<string, NoteMetadata>,
+  relationships?: FolderEdges,
+): GraphData {
   const nodes: GraphNode[] = [];
   const edges: GraphEdge[] = [];
   const edgeSet = new Set<string>();
@@ -157,14 +176,6 @@ export function buildGraph(files: string[], notes: ReadonlyMap<string, NoteMetad
     folderGroups.get(dir)!.push(pathToId.get(normalized)!);
   }
 
-  for (const [, siblings] of folderGroups) {
-    for (let i = 0; i < siblings.length; i++) {
-      for (let j = i + 1; j < siblings.length; j++) {
-        addEdge(siblings[i], siblings[j], 'folder-sibling', 0.3);
-      }
-    }
-  }
-
   // Cross-folder bridge edges: connect closest files between different top-level folders
   const topLevelGroups = new Map<string, string[]>();
   for (const file of files) {
@@ -174,15 +185,27 @@ export function buildGraph(files: string[], notes: ReadonlyMap<string, NoteMetad
     topLevelGroups.get(topDir)!.push(pathToId.get(normalized)!);
   }
 
-  const topDirs = [...topLevelGroups.keys()];
-  for (let i = 0; i < topDirs.length; i++) {
-    for (let j = i + 1; j < topDirs.length; j++) {
-      const groupA = topLevelGroups.get(topDirs[i])!;
-      const groupB = topLevelGroups.get(topDirs[j])!;
-      // Connect first 3 nodes of each group as bridges
-      const bridgeCount = Math.min(3, groupA.length, groupB.length);
-      for (let k = 0; k < bridgeCount; k++) {
-        addEdge(groupA[k], groupB[k], 'cross-folder', 0.15);
+  if (relationships) {
+    relationships.offset = edges.length;
+  } else {
+    for (const [, siblings] of folderGroups) {
+      for (let i = 0; i < siblings.length; i++) {
+        for (let j = i + 1; j < siblings.length; j++) {
+          addEdge(siblings[i], siblings[j], 'folder-sibling', 0.3);
+        }
+      }
+    }
+
+    const topDirs = [...topLevelGroups.keys()];
+    for (let i = 0; i < topDirs.length; i++) {
+      for (let j = i + 1; j < topDirs.length; j++) {
+        const groupA = topLevelGroups.get(topDirs[i])!;
+        const groupB = topLevelGroups.get(topDirs[j])!;
+        // Connect first 3 nodes of each group as bridges
+        const bridgeCount = Math.min(3, groupA.length, groupB.length);
+        for (let k = 0; k < bridgeCount; k++) {
+          addEdge(groupA[k], groupB[k], 'cross-folder', 0.15);
+        }
       }
     }
   }
@@ -190,6 +213,9 @@ export function buildGraph(files: string[], notes: ReadonlyMap<string, NoteMetad
   // --- Orphan-node elimination pass ---
   // Ensure every node has at least one edge so the graph is fully connected.
   const connectedIds = new Set<string>();
+  if (relationships) {
+    for (const id of relationships.ids) connectedIds.add(nodes[id].id);
+  }
   for (const edge of edges) {
     connectedIds.add(edge.source);
     connectedIds.add(edge.target);

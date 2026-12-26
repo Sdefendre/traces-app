@@ -1,14 +1,20 @@
+import { existsSync } from 'node:fs';
+import { BloodIndex } from './blood-index';
 import { parentPort, workerData } from 'node:worker_threads';
 import { setTimeout as delay } from 'node:timers/promises';
 import { listFiles, readFile, setVaultRoot } from './file-system';
-import { buildGraph, parseNote, type NoteMetadata } from './vault-parser';
+import { buildGraph, parseNote, type NoteMetadata, type GraphData, type FolderEdges } from './vault-parser';
 
 export interface IndexRequest {
   changes: Map<string, boolean>;
   query?: string;
 }
 
-setVaultRoot(workerData);
+setVaultRoot(workerData.root);
+const required = process.env.TRACES_INDEX_ENGINE === 'required';
+let blood = workerData.helper && existsSync(workerData.helper) && process.env.TRACES_INDEX_ENGINE !== 'js'
+  ? new BloodIndex(workerData.helper) : undefined;
+parentPort!.on('close', () => blood?.close());
 const notes = new Map<string, NoteMetadata & { text: string }>();
 let paths: string[] | undefined;
 
@@ -16,16 +22,22 @@ async function refresh(file: string) {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const content = await readFile(file);
-      notes.set(file, { ...parseNote(content), text: content.toLowerCase() });
+      const text = content.toLowerCase();
+      notes.set(file, { ...parseNote(content), text });
+      blood?.change(file, text);
       return;
     } catch {
       if (!attempt) await delay(100);
     }
   }
   notes.delete(file);
+  blood?.change(file);
 }
 
-async function run({ changes, query }: IndexRequest) {
+const recent = new Map<string, string[]>();
+
+async function run({ changes, query }: IndexRequest): Promise<{ result: GraphData | string[]; folders?: FolderEdges }> {
+  if (changes.size) recent.clear();
   if (!paths) {
     const files = await listFiles();
     // Bound concurrent filesystem work on cold open.
@@ -42,13 +54,38 @@ async function run({ changes, query }: IndexRequest) {
       if (!known && notes.has(file)) (membership ??= new Set(paths)).add(file);
     } else {
       notes.delete(file);
+      blood?.change(file);
       (membership ??= new Set(paths)).delete(file);
     }
   }
   if (membership) paths = [...membership].sort();
-  if (query === undefined) return buildGraph(paths, notes);
+  if (blood) {
+    try {
+      if (query !== undefined) {
+        const key = query.toLowerCase();
+        const cached = recent.get(key);
+        if (cached) return { result: cached };
+        const result = await blood.search(paths, key);
+        // Reuse recent searches as the user backspaces. Any file event
+        // invalidates all hits before the next request.
+        if (recent.size >= 16) recent.delete(recent.keys().next().value!);
+        recent.set(key, result);
+        return { result };
+      }
+      const relationships = await blood.relationships(paths);
+      return { result: buildGraph(paths, notes, relationships), folders: relationships };
+    } catch (error) {
+      blood.close();
+      blood = undefined;
+      recent.clear();
+      if (required) throw error;
+      // The JS cache already contains this batch, including deletions.
+    }
+  }
+  if (required) throw new Error('Expected packaged Blood helper');
+  if (query === undefined) return { result: buildGraph(paths, notes) };
   const needle = query.toLowerCase();
-  return paths.filter(file => notes.get(file)?.text.includes(needle));
+  return { result: paths.filter(file => notes.get(file)?.text.includes(needle)) };
 }
 
 // One request at a time; no query sees a partially applied batch.
@@ -56,7 +93,8 @@ let queue = Promise.resolve();
 parentPort!.on('message', (request: IndexRequest) => {
   queue = queue.then(async () => {
     try {
-      parentPort!.postMessage({ result: await run(request) });
+      const response = await run(request);
+      parentPort!.postMessage(response, response.folders ? [response.folders.ids.buffer as ArrayBuffer] : []);
     } catch (error) {
       parentPort!.postMessage({ error });
     }

@@ -1,0 +1,8 @@
+Package {
+    name: "hybrid"
+    entry: "hybrid.main"
+    ffi: Ffi {
+        symbols: ["traces_*"]
+        macos: Link { c_sources: ["pipes.c"] }
+    }
+}
