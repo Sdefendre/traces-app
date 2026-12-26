@@ -34,6 +34,10 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:electron
+      - name: Compare worker results and forced helper exit
+        run: |
+          clang hybrid/exit-after-reply.c -o hybrid/exit-after-reply
+          node hybrid/parity.cjs
       - run: pnpm build:next
       - name: Package hybrid with helper required
         env:

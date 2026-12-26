@@ -67,15 +67,21 @@ export class BloodIndex {
 
   private async send(query: string | undefined, folders: number[][] = [], roots: number[][] = []) {
     if (this.closed) throw new Error('Blood index closed');
+    const batch = [...this.edits.values()];
+    const edits = batch.map(({ id, text, active }) => ({ id, size: Buffer.byteLength(text), active }));
     const message = JSON.stringify({
-      edits: [...this.edits.values()], search: query !== undefined, query: query ?? '', folders, roots,
+      edits, search: query !== undefined, query: query ?? '', folders, roots,
     });
     this.edits.clear();
     const timer = setTimeout(() => this.close(), 15000);
     try {
       return await new Promise<number[]>((resolve, reject) => {
         this.pending = { resolve, reject };
-        this.child.stdin.write(message + '\n');
+        const stream = this.child.stdin;
+        stream.cork();
+        stream.write(message + '\n');
+        for (const edit of batch) if (edit.text) stream.write(edit.text);
+        stream.uncork();
       });
     } finally { clearTimeout(timer); }
   }
@@ -97,6 +103,6 @@ export class BloodIndex {
     }
     const ids = await this.send(undefined, folders, roots);
     if (ids.length !== expected || ids.some(i => i < 0 || i >= paths.length)) throw new Error('Invalid Blood graph');
-    return { ids, siblingEnd };
+    return { ids: Uint32Array.from(ids), siblingEnd, offset: 0 };
   }
 }

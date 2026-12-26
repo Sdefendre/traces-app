@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { isMarkdownFile, normalizeRelativePath } from '../../shared/paths';
-import type { GraphData } from './vault-parser';
+import { expandFolders, type GraphData } from './vault-parser';
 import type { IndexRequest } from './vault-index-worker';
 
 export const IGNORE_DIRS = ['Google-Drive', 'node_modules'];
@@ -19,11 +19,14 @@ export class VaultIndex {
     const helper = process.resourcesPath && process.platform === 'darwin' && process.arch === 'arm64'
       ? path.join(process.resourcesPath, 'traces-index') : undefined;
     this.worker = new Worker(path.join(__dirname, 'vault-index-worker.js'), { workerData: { root, helper } });
-    this.worker.on('message', ({ result, error }) => {
+    this.worker.on('message', ({ result, error, folders }) => {
       const next = this.pending.shift();
       if (!next) return;
       if (error) next.reject(error);
-      else next.resolve(result);
+      else {
+        if (folders) expandFolders(result, folders);
+        next.resolve(result);
+      }
     });
     this.worker.on('error', error => this.close(error));
     this.worker.on('exit', () => this.close());

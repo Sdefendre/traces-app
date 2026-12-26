@@ -76,9 +76,25 @@ export function parseNote(content: string): NoteMetadata {
   return { fileSize: content.length, targets };
 }
 
+// Transfer dense folder edges as offsets. Only wiki and orphan edges need
+// structured cloning between the index worker and the Electron main process.
+export interface FolderEdges { ids: Uint32Array; siblingEnd: number; offset: number }
+
+export function expandFolders(graph: GraphData, { ids, siblingEnd, offset }: FolderEdges) {
+  const tail = graph.edges.splice(offset);
+  for (let i = 0; i < ids.length; i += 2) {
+    const sibling = i < siblingEnd;
+    graph.edges.push({
+      source: graph.nodes[ids[i]].id, target: graph.nodes[ids[i + 1]].id,
+      type: sibling ? 'folder-sibling' : 'cross-folder', strength: sibling ? 0.3 : 0.15,
+    });
+  }
+  for (const edge of tail) graph.edges.push(edge);
+}
+
 export function buildGraph(
   files: string[], notes: ReadonlyMap<string, NoteMetadata>,
-  relationships?: { ids: number[]; siblingEnd: number },
+  relationships?: FolderEdges,
 ): GraphData {
   const nodes: GraphNode[] = [];
   const edges: GraphEdge[] = [];
@@ -170,16 +186,7 @@ export function buildGraph(
   }
 
   if (relationships) {
-    // Each pair is unique within its type by construction. Wiki links can
-    // coexist with folder edges between the same two nodes.
-    const { ids, siblingEnd } = relationships;
-    for (let i = 0; i < ids.length; i += 2) {
-      const sibling = i < siblingEnd;
-      edges.push({
-        source: nodes[ids[i]].id, target: nodes[ids[i + 1]].id,
-        type: sibling ? 'folder-sibling' : 'cross-folder', strength: sibling ? 0.3 : 0.15,
-      });
-    }
+    relationships.offset = edges.length;
   } else {
     for (const [, siblings] of folderGroups) {
       for (let i = 0; i < siblings.length; i++) {
@@ -206,6 +213,9 @@ export function buildGraph(
   // --- Orphan-node elimination pass ---
   // Ensure every node has at least one edge so the graph is fully connected.
   const connectedIds = new Set<string>();
+  if (relationships) {
+    for (const id of relationships.ids) connectedIds.add(nodes[id].id);
+  }
   for (const edge of edges) {
     connectedIds.add(edge.source);
     connectedIds.add(edge.target);
