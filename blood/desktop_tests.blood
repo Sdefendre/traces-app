@@ -1,0 +1,29 @@
+namespace traces
+
+priv fn dispatch_test(mut state: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    provide { std.sys.MemFs } { update(mut state, move msg) }
+    move cmds
+}
+
+test "desktop routes focus, committed Unicode and Return through the rendered editor" {
+    let shell = ui.Window.headless(.Dark)
+    let scene = ui.Scene.open<Msg>(512u64, 1120.0, 740.0)
+    scene.prefer(.Instant)
+    let s = State { notes: [note("A", "A.md", "text")] }
+    open_note(mut s, 0)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let doc = ui.key("root").child("note").child("pages").child("document")
+    let .Some(bounds) = scene.rect_of(doc) else { assert false; return }
+    assert bounds.w > 100.0 && bounds.h >= 20.0
+    let x = bounds.x + 1.0
+    let y = bounds.y + 6.0
+    scene.input_with(mut s, .Down { x, y }, draw, dispatch_test)
+    scene.input_with(mut s, .Up { x, y }, draw, dispatch_test)
+    scene.input_with(mut s, .Commit { text: "Café", composed: true }, draw, dispatch_test)
+    scene.input_with(mut s, .Key { key: .Enter, mods: ui.Mods {} }, draw, dispatch_test)
+    assert s.notes[0].body == "Café\ntext"
+    assert s.notes[0].dirty && s.revision == 2
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true } }, draw, dispatch_test)
+    assert s.notes[0].body == "Cafétext"
+}
