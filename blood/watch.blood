@@ -119,7 +119,7 @@ fn apply_batch(mut s: State, move batch: Batch) needs { std.sys.Fs } {
     rewire(mut s.notes)
 }
 
-fn desktop(mut s: State, initial: Vec<Stamp>) needs { std.sys.Fs, std.sys.Process, std.sys.Env, ui.WindowHost, std.tasks.Tasks } {
+fn desktop(mut s: State, initial: Vec<Stamp>) needs { std.sys.Fs, std.sys.Process, std.sys.Env, Browser, ui.WindowHost, std.tasks.Tasks } {
     let request = std.sync.Channel.new<bool>(1)
     let results = std.sync.Channel.new<Batch>(1)
     let inbox = std.sync.Channel.new<Delivery>(1)
@@ -145,7 +145,7 @@ fn desktop(mut s: State, initial: Vec<Stamp>) needs { std.sys.Fs, std.sys.Proces
             },
             { _win, state, mut v => draw(state, mut v) },
             { mut state, move msg, mut cmds =>
-                if msg is .Send {
+                if msg is .ShowBrowser { Browser.show() } else if msg is .Send {
                     if !state.chat.busy && state.chat.prompt.trim() != "" && (state.chat.provider >= 5 || state.chat.model.trim() != "") {
                         let turns = state.chat.history.clone()
                         turns.push(Turn { role: "user", content: state.chat.prompt.clone() })
@@ -156,6 +156,7 @@ fn desktop(mut s: State, initial: Vec<Stamp>) needs { std.sys.Fs, std.sys.Proces
                         }
                     }
                 } else if msg is .Poll {
+                    poll_browser(mut state)
                     if replies.try_recv() is .Ok(reply) {
                         state.chat.busy = false
                         if reply.role == "error" { state.error = reply.content.clone() }

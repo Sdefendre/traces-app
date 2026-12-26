@@ -33,6 +33,8 @@ jobs:
           mkdir -p "$bundle/Contents/MacOS"
           plutil -lint Info.plist
           cp Info.plist "$bundle/Contents/"
+          mkdir -p "$bundle/Contents/Resources"
+          cp bridge.html bridge.js "$bundle/Contents/Resources/"
           cp TracesBlood "$bundle/Contents/MacOS/"
           codesign --force --sign - "$bundle"
           codesign --verify --strict "$bundle"

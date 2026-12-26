@@ -1,6 +1,14 @@
 Package {
     name: "traces"
     entry: "traces.main"
+    ffi: Ffi {
+        symbols: ["traces_*"]
+        macos: Link {
+            c_sources: ["bridge.m"]
+            c_flags: ["-std=c23", "-fobjc-arc", "-fblocks"]
+            frameworks: ["AppKit", "Foundation", "WebKit"]
+        }
+    }
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
         Dep { name: "ui.desktop", source: .Blood, allow_ffi: true },

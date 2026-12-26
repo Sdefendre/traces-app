@@ -1,0 +1,67 @@
+namespace traces
+
+extern service Browser {
+    fn show() = "traces_show"
+    fn size() -> u64 = "traces_size"
+    fn read(mut data: [u8]) = "traces_read"
+    fn reply(data: [u8]) = "traces_reply"
+}
+
+@derive(std.Json)
+struct ToolInput { action: str, value: str }
+@derive(std.Json)
+struct PathMatch { path: str, name: str }
+@derive(std.Json)
+struct SearchReply { query: str, matches: Vec<PathMatch>, count: u64 }
+@derive(std.Json)
+struct OpenReply { opened: bool, path: str }
+
+fn browser_tool(mut s: State, input: ToolInput) -> str {
+    let value = input.value.trim()
+    if input.action == "search-notes" {
+        let key = normalized(value)
+        let hits: Vec<PathMatch> = []
+        if key != "" {
+            for item in s.notes {
+                if item.path_key.contains(key) {
+                    hits.push(PathMatch { path: item.path.clone(), name: item.title.clone() })
+                }
+            }
+            s.show_files = true
+            s.query = key.clone()
+        }
+        let count = hits.len()
+        return std.json.encode(SearchReply { query: value.clone(), matches: move hits, count })
+    }
+    if input.action == "open-note" && value != "" {
+        if resolve(s.notes, value) is .Some(i) {
+            open_note(mut s, i)
+            s.show_graph = false
+            s.reading = false
+            return std.json.encode(OpenReply { opened: true, path: s.notes[i].path.clone() })
+        }
+    }
+    std.json.encode(OpenReply { opened: false, path: "" })
+}
+
+fn poll_browser(mut s: State) needs { Browser } {
+    let n = Browser.size()
+    if n == 0 { return }
+    provide { std.mem.Arena } {
+        let buf: [u8] = std.slice.new<u8>(n, 0u8)
+        Browser.read(mut buf)
+        let input = std.json.decode<ToolInput>(std.text.from_utf8_lossy(buf)) catch { _ => { Browser.reply("{}"); return } }
+        Browser.reply(browser_tool(mut s, input))
+    }
+}
+
+test "browser tools only return paths and names and reject ambiguous opens" {
+    let s = State { notes: [note("Day", "Day.md", "secret"), note("Day", "Plans/Day.md", "secret")] }
+    let json = browser_tool(mut s, ToolInput { action: "search-notes", value: "PLANS" })
+    let result = std.json.decode<SearchReply>(json)?
+    assert result.count == 1 && !json.contains("secret")
+    let ambiguous = browser_tool(mut s, ToolInput { action: "open-note", value: "Day" })
+    assert !std.json.decode<OpenReply>(ambiguous)?.opened
+    let _ = browser_tool(mut s, ToolInput { action: "open-note", value: "Plans/Day.md" })
+    assert s.current == 1
+}

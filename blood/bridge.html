@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; media-src blob:; base-uri 'none'; form-action 'none'">
+<title>Voice and WebMCP</title>
+<style>
+:root {color-scheme:light dark;font:14px system-ui}
+body {margin:24px} h1{font-size:18px} button {padding:7px 18px;font:inherit}
+</style>
+<h1>OpenAI voice</h1>
+<p>Start sends microphone audio to OpenAI. Usage charges may apply.</p>
+<button id="voice" disabled>Start voice</button>
+<p role="status" id="status"></p>
+<p id="tools">Checking WebMCP…</p>
+<audio autoplay></audio>
+<script src="bridge.js"></script>
+</html>
