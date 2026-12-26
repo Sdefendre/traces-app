@@ -1,0 +1,107 @@
+namespace traces
+
+@derive(Copy, Eq)
+enum Layout { Galaxy, Terrain, Cluster, Particle }
+
+fn position(s: State, i: u64) -> Vertex {
+    let n = s.notes.len()
+    let u = (i.to_f32() + 0.5) / n.to_f32()
+    let a = 6.283185 * u
+    let x = 0.0
+    let y = 0.0
+    let z = 0.0
+    match s.layout {
+        .Galaxy => {
+            let angle = a * 1.5 + (i % 3).to_f32() * 2.094395
+            x = std.f32.sqrt(u) * std.f32.cos(angle)
+            z = std.f32.sqrt(u) * std.f32.sin(angle)
+            y = 0.4 * z + 0.10 * std.f32.sin(i.to_f32() * 3.8)
+        }
+        .Terrain => {
+            let width: u64 = 1
+            while width * width < n { width += 1 }
+            x = 2.0 * ((i % width).to_f32() + 0.5) / width.to_f32() - 1.0
+            z = 2.0 * ((i / width).to_f32() + 0.5) / width.to_f32() - 1.0
+            y = z * 0.52 - 0.25 * std.f32.sin(4.0 * x) * std.f32.cos(3.0 * z)
+        }
+        .Cluster => {
+            let group = sibling(s.notes[i].path, "")
+            let bytes: [u8] = group
+            let slot: u64 = 0
+            for b in bytes { slot = (slot * 31 + b.to_u64()) % 17 }
+            let theta = slot.to_f32() * 0.369599
+            let phi = i.to_f32() * 2.3999632
+            let spread = if group == "" { 0.88 } else { 0.22 }
+            let radius = if group == "" { 0.0 } else { 0.72 }
+            x = radius * std.f32.cos(theta) + spread * std.f32.sqrt(u) * std.f32.sin(phi)
+            y = radius * std.f32.sin(theta) + spread * std.f32.sqrt(u) * std.f32.cos(phi)
+            z = 0.18 * std.f32.sin(phi)
+        }
+        .Particle => {
+            let angle = i.to_f32() * 2.3999632
+            let t = 2.0 * u - 1.0
+            if s.shape == 0 {
+                let w = 0.32 * std.f32.cos(angle)
+                x = (0.65 + w * std.f32.cos(a * 0.5)) * std.f32.cos(a)
+                y = (0.65 + w * std.f32.cos(a * 0.5)) * std.f32.sin(a)
+                z = w * std.f32.sin(a * 0.5)
+            } else if s.shape == 1 {
+                let r = 0.7 + 0.25 * std.f32.cos(a * 11.0)
+                x = r * std.f32.sin(a)
+                y = r * std.f32.cos(a)
+                z = 0.25 * std.f32.sin(a * 11.0)
+            } else if s.shape == 2 {
+                let r = std.f32.sqrt(1.0 - t * t) * (0.75 + 0.23 * std.f32.sin(4.0 * angle))
+                x = r * std.f32.cos(angle)
+                y = t
+                z = r * std.f32.sin(angle)
+            } else if s.shape == 3 {
+                x = 0.9 * std.f32.cos(a * 3.0)
+                y = 0.9 * std.f32.sin(a * 4.0)
+                z = 0.5 * std.f32.sin(a * 5.0)
+            } else {
+                let branch = i + 1
+                let length = 0.48
+                let heading = 0.0
+                y = 0.72
+                while branch > 1 {
+                    heading += if branch % 2 == 0 { -0.58 } else { 0.58 }
+                    x += length * std.f32.sin(heading)
+                    y -= length * std.f32.cos(heading)
+                    z += length * std.f32.sin(heading * 2.0)
+                    length *= 0.68
+                    branch = branch / 2
+                }
+            }
+        }
+    }
+    let depth = z * std.f32.cos(s.yaw) - x * std.f32.sin(s.yaw)
+    let scale = 170.0 * s.zoom / (1.0 - depth * 0.24)
+    let horizontal = x * std.f32.cos(s.yaw) + z * std.f32.sin(s.yaw)
+    Vertex { point: ui.canvas.Pt.new(220.0 + scale * horizontal, 200.0 + scale * y), depth }
+}
+
+fn pick_note(s: State, x: f32, y: f32) -> Option<u64> {
+    let best = 100.0
+    let hit: Option<u64> = .None
+    for i in 0..s.notes.len() {
+        let p = position(s, i).point
+        let d = (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y)
+        if d < best { hit = .Some(i); best = d }
+    }
+    hit
+}
+
+test "graph selection matches transformed positions" {
+    let s = State { notes: [note("A", "A.md", ""), note("B", "B.md", "")], yaw: 0.3, zoom: 1.25 }
+    let modes: Vec<Layout> = [.Galaxy, .Terrain, .Cluster, .Particle]
+    for mode in modes {
+        s.layout = mode
+        for shape in 0..5 {
+            s.shape = shape
+            let p = position(s, 0).point
+            assert pick_note(s, p.x, p.y) == Option.Some(0u64)
+            assert pick_note(s, -500.0, -500.0) is .None
+        }
+    }
+}

@@ -19,11 +19,13 @@ struct State {
     show_chat: bool = false
     reading: bool = false
     show_graph: bool = false
+    layout: Layout = .Galaxy
+    shape: u64 = 0
     yaw: f32 = 0.0
     zoom: f32 = 1.0
     revision: u64 = 0
 }
-enum Msg { Preview, Undo, Redo, Insert(u64), Remove(u64), Name { value: str }, Rename, Folder, Archive, Prompt { value: str }, Model { value: str }, Send, Clear, ToggleChat, Poll, Quit, Graph, Rotate(f32), Zoom(f32), Reset, Flush(u64), Open(u64), Close(u64), New, Save, Append, Edit { line: u64, value: str }, Filter { value: str } }
+enum Msg { SetLayout(Layout), Shape, Pick(f32, f32), Preview, Undo, Redo, Insert(u64), Remove(u64), Name { value: str }, Rename, Folder, Archive, Prompt { value: str }, Model { value: str }, Send, Clear, ToggleChat, Poll, Quit, Graph, Rotate(f32), Zoom(f32), Reset, Flush(u64), Open(u64), Close(u64), New, Save, Append, Edit { line: u64, value: str }, Filter { value: str } }
 
 fn note(title: str, path: str, text: str) -> Note {
     let parts = lines(text)
@@ -140,6 +142,14 @@ fn update(mut s: State, move msg: Msg) needs { std.sys.Fs } {
         .Clear => { if !s.chat.busy { s.chat.history = [] } }
         .Preview => { s.reading = !s.reading; s.show_graph = false }
         .Graph => s.show_graph = !s.show_graph
+        .SetLayout(mode) => { s.layout = mode; s.yaw = 0.0; s.zoom = 1.0 }
+        .Shape => s.shape = (s.shape + 1) % 5
+        .Pick(x, y) => {
+            if pick_note(s, x, y) is .Some(i) {
+                open_note(mut s, i)
+                s.show_graph = false
+            }
+        }
         .Rotate(delta) => s.yaw += delta
         .Zoom(scale) => {
             let value = s.zoom * scale
