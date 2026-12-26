@@ -1,0 +1,75 @@
+namespace traces
+
+fn lines(text: [u8]) -> Vec<str> {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    loop {
+        let end = std.bytes.find_byte(text, at, text.len(), 10)
+        out.push(std.text.from_utf8_lossy(text[at..end]))
+        if end == text.len() { break }
+        at = end + 1
+    }
+    out
+}
+
+fn join(parts: Vec<str>) -> str {
+    let text: str = ""
+    for i in 0..parts.len() {
+        if i > 0 { text.push("\n") }
+        text.push(parts[i])
+    }
+    text
+}
+
+fn stem(name: [u8]) -> str {
+    let n = name.len()
+    if n < 4 || name[0] == 46 || name[n-3] != 46 || fold(name[n-2]) != 109 || fold(name[n-1]) != 100 { return "" }
+    std.text.from_utf8_lossy(name[..n-3])
+}
+
+fn load_notes() -> Vec<Note> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let notes: Vec<Note> = []
+    let entries = std.sys.Fs.list(".")?
+    for entry in entries {
+        if entry.kind is .File && !entry.hidden {
+            let title = stem(entry.name)
+            if title != "" {
+                let body = std.sys.Fs.read_text(entry.name)?
+                notes.push(note(title, entry.name, body))
+            }
+        }
+    }
+    notes
+}
+
+fn fresh(notes: Vec<Note>) -> Note {
+    let i = notes.len() + 1
+    loop {
+        let title = "Note $i"
+        let taken = false
+        for item in notes {
+            if item.title == title { taken = true; break }
+        }
+        if !taken { return note(title, "$title.md", "") }
+        i += 1
+    }
+}
+
+fn target_name(link: [u8]) -> str {
+    let end = std.bytes.find_byte(link, 0, link.len(), 35)
+    let bare = stem(link[..end])
+    if bare == "" { std.text.from_utf8_lossy(link[..end]) } else { bare }
+}
+
+test "Markdown lines preserve empty lines and Unicode" {
+    let text = "first\n\nCafé\n"
+    assert join(lines(text)) == text
+    assert join(lines("")) == ""
+}
+
+test "paths and headings" {
+    assert stem("Résumé.MD") == "Résumé"
+    assert stem(".hidden.md") == ""
+    assert stem("Draft.md.bak") == ""
+    assert target_name("Design.md#Tasks") == "Design"
+}
