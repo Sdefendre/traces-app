@@ -31,9 +31,7 @@ import {
 } from '../shared/chatgpt-auth';
 import { generatePkcePair, verifyIdTokenWithJwks, type JwkKey } from '../main/ipc/chatgpt-auth';
 
-// ---------------------------------------------------------------------------
 // 1. PKCE S256 generation
-// ---------------------------------------------------------------------------
 {
   const { codeVerifier, codeChallenge } = generatePkcePair();
   assert.ok(codeVerifier.length >= 43, 'PKCE code_verifier has >= 256 bits of entropy');
@@ -41,9 +39,7 @@ import { generatePkcePair, verifyIdTokenWithJwks, type JwkKey } from '../main/ip
   assert.equal(codeChallenge, expectedChallenge, 'PKCE code_challenge matches S256(code_verifier)');
 }
 
-// ---------------------------------------------------------------------------
 // 2. Authorize URL construction (first-time registration vs returning re-auth)
-// ---------------------------------------------------------------------------
 {
   const firstUrl = new URL(
     buildAuthorizeUrl({
@@ -102,9 +98,7 @@ import { generatePkcePair, verifyIdTokenWithJwks, type JwkKey } from '../main/ip
   assert.equal(reauthUrl.searchParams.get('code_challenge_method'), 'S256');
 }
 
-// ---------------------------------------------------------------------------
 // 3. Callback parser validation
-// ---------------------------------------------------------------------------
 {
   // Valid first-time registration
   const okNew = parseCallbackParams(
@@ -180,9 +174,7 @@ import { generatePkcePair, verifyIdTokenWithJwks, type JwkKey } from '../main/ip
   }
 }
 
-// ---------------------------------------------------------------------------
 // 4. Cryptographic RS256 ID Token + Claims Verification against real RSA JWK
-// ---------------------------------------------------------------------------
 {
   const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
   const publicJwk = publicKey.export({ format: 'jwk' }) as JwkKey;
@@ -340,9 +332,7 @@ import { generatePkcePair, verifyIdTokenWithJwks, type JwkKey } from '../main/ip
   );
 }
 
-// ---------------------------------------------------------------------------
 // 5. Plan scope & Model catalog parser
-// ---------------------------------------------------------------------------
 {
   assert.equal(hasPlanUsageScope(['openid', 'profile', CHATGPT_PLAN_SCOPE]), true);
   assert.equal(hasPlanUsageScope('openid profile chatgpt.tokens.use.direct'), true);
@@ -377,9 +367,7 @@ import { generatePkcePair, verifyIdTokenWithJwks, type JwkKey } from '../main/ip
   assert.deepEqual(fallbackModels, [{ slug: 'o4-mini', displayName: 'o4-mini' }]);
 }
 
-// ---------------------------------------------------------------------------
 // 6. Responses SSE parser & accumulator
-// ---------------------------------------------------------------------------
 {
   // Low-level chunk splitting preserves partial remainder
   const chunk1 = parseResponsesSseChunk(
@@ -460,9 +448,7 @@ import { generatePkcePair, verifyIdTokenWithJwks, type JwkKey } from '../main/ip
   );
 }
 
-// ---------------------------------------------------------------------------
 // 7. Error formatting for SIWC error codes
-// ---------------------------------------------------------------------------
 {
   assert.match(
     formatChatGptError('subscription_sharing_user_not_eligible'),

@@ -50,9 +50,7 @@ function getElectron(): typeof Electron {
   return require('electron') as typeof Electron;
 }
 
-// ---------------------------------------------------------------------------
 // Types & Persisted State
-// ---------------------------------------------------------------------------
 
 interface StoredChatGptAccount {
   clientId: string;
@@ -89,9 +87,7 @@ export interface JwkSet {
   keys: JwkKey[];
 }
 
-// ---------------------------------------------------------------------------
 // Pure Cryptographic Helpers (also unit-tested directly under Node)
-// ---------------------------------------------------------------------------
 
 export function generatePkcePair(): { codeVerifier: string; codeChallenge: string } {
   const codeVerifier = crypto.randomBytes(32).toString('base64url');
@@ -161,9 +157,7 @@ export function verifyIdTokenWithJwks(
   return verifyIdTokenClaims(payload, expected);
 }
 
-// ---------------------------------------------------------------------------
 // JWKS Cache
-// ---------------------------------------------------------------------------
 
 let cachedJwks: { fetchedAt: number; data: JwkSet } | null = null;
 
@@ -207,9 +201,7 @@ async function verifyIdTokenRemote(
   }
 }
 
-// ---------------------------------------------------------------------------
 // Encrypted Atomic Storage
-// ---------------------------------------------------------------------------
 
 function getAuthStorePath(): string {
   const { app } = getElectron();
@@ -420,9 +412,7 @@ function saveStateAtomic(state: StoredChatGptAuthState): void {
   forceClearSecretClientIds.clear();
 }
 
-// ---------------------------------------------------------------------------
 // Status Mapping
-// ---------------------------------------------------------------------------
 
 function toAccountSummary(acct: StoredChatGptAccount): ChatGptAccountSummary {
   const signedIn = Boolean(acct.accessToken || acct.refreshToken);
@@ -470,9 +460,7 @@ export function switchChatGptAccount(clientId: string): ChatGptAuthStatus {
   return buildAuthStatus(state);
 }
 
-// ---------------------------------------------------------------------------
 // Loopback OAuth Sign-In Flow
-// ---------------------------------------------------------------------------
 
 let activePendingSignIn: { cancel: () => void } | null = null;
 
@@ -830,9 +818,7 @@ export async function signInWithChatGpt(
   });
 }
 
-// ---------------------------------------------------------------------------
 // Serialized Token Refresh
-// ---------------------------------------------------------------------------
 
 const inFlightRefreshes = new Map<string, Promise<string>>();
 
@@ -974,9 +960,7 @@ export async function getValidAccessToken(
   return refreshPromise;
 }
 
-// ---------------------------------------------------------------------------
 // Revocation & Sign-Out
-// ---------------------------------------------------------------------------
 
 async function revokeRefreshTokenWithRetry(
   refreshToken: string,
@@ -1075,9 +1059,7 @@ export async function signOutChatGpt(clientId?: string): Promise<ChatGptSignOutR
   };
 }
 
-// ---------------------------------------------------------------------------
 // Dynamic Model Catalog (`GET https://api.openai.com/v1/models`)
-// ---------------------------------------------------------------------------
 
 export async function listChatGptModels(clientId?: string): Promise<ChatGptModelInfo[]> {
   const state = loadState(false);

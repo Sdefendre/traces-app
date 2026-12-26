@@ -47,9 +47,7 @@ export interface ChatLoopOptions {
   executeTool: ExecuteTool;
 }
 
-// ---------------------------------------------------------------------------
 // Tool definitions — provider-specific formats
-// ---------------------------------------------------------------------------
 
 export function toolsForOpenAI() {
   return [
@@ -259,9 +257,7 @@ export function toolsForGemini() {
   ];
 }
 
-// ---------------------------------------------------------------------------
 // Provider response shapes (only the fields these loops read)
-// ---------------------------------------------------------------------------
 
 interface AnthropicContentBlock {
   type: string;
@@ -346,9 +342,7 @@ async function runTool(executeTool: ExecuteTool, name: string, args: ToolArgs): 
   }
 }
 
-// ---------------------------------------------------------------------------
 // Anthropic Claude (agentic tool loop)
-// ---------------------------------------------------------------------------
 
 export async function runAnthropicChat(
   opts: ChatLoopOptions & { apiKey: string },
@@ -423,9 +417,7 @@ export async function runAnthropicChat(
   return { message: MAX_ITERATIONS_MESSAGE, toolCalls };
 }
 
-// ---------------------------------------------------------------------------
 // OpenAI and xAI Grok (OpenAI-compatible chat completions, agentic tool loop)
-// ---------------------------------------------------------------------------
 
 async function runOpenAICompatibleChat(
   opts: ChatLoopOptions & { apiKey: string },
@@ -496,9 +488,7 @@ export function runXAIChat(opts: ChatLoopOptions & { apiKey: string }): Promise<
   return runOpenAICompatibleChat(opts, 'https://api.x.ai/v1/chat/completions', 'xAI', 'Grok');
 }
 
-// ---------------------------------------------------------------------------
 // Ollama (OpenAI-compatible tool format, with graceful fallback)
-// ---------------------------------------------------------------------------
 
 export async function runOllamaChat(
   opts: ChatLoopOptions & { endpoint?: string },
@@ -571,9 +561,7 @@ export async function runOllamaChat(
   return { message: MAX_ITERATIONS_MESSAGE, toolCalls };
 }
 
-// ---------------------------------------------------------------------------
 // Google Gemini (agentic tool loop)
-// ---------------------------------------------------------------------------
 
 export async function runGoogleChat(
   opts: ChatLoopOptions & { apiKey: string },
