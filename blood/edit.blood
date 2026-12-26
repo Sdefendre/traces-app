@@ -1,0 +1,60 @@
+namespace traces
+
+fn index_text(mut item: Note, text: str) {
+    item.links = wiki(text)
+    item.searchable = normalized(text)
+    item.body = text.clone()
+    item.parts = lines(text)
+    item.dirty = !item.persisted || item.saved != text
+}
+
+fn save(mut item: Note) -> str needs { std.sys.Fs } {
+    if !item.dirty { return "" }
+    let exists = std.sys.Fs.exists(item.path) catch { _ => return "Cannot check note." }
+    if exists != item.persisted { return "Note was created or deleted outside Traces." }
+    if exists {
+        let previous = std.sys.Fs.read_text(item.path) catch { _ => return "Cannot read note." }
+        if previous != item.saved { return "Note changed on disk." }
+    }
+    std.sys.write_text(item.path, item.body) catch { _ => return "Save failed." }
+    item.saved = item.body.clone()
+    item.persisted = true
+    item.dirty = false
+    ""
+}
+
+fn open_note(mut s: State, id: u64) {
+    s.current = id
+    s.notes[id].opened = true
+}
+
+fn close_note(mut s: State, id: u64) needs { std.sys.Fs } {
+    s.error = save(mut s.notes[id])
+    if s.error != "" { return }
+    for i in 0..s.notes.len() {
+        if i != id && s.notes[i].opened {
+            s.notes[id].opened = false
+            if id == s.current { s.current = i }
+            return
+        }
+    }
+}
+
+test "nested vaults resolve qualified targets and preserve unsaved tabs" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("Plan")?
+        std.sys.write_text("Plan/Day.md", "One")?
+        std.sys.write_text("Day.md", "Two")?
+        let s = State { notes: load_notes()? }
+        assert s.notes.len() == 2
+        assert resolve(s.notes, "Day") is .None
+        assert resolve(s.notes, "plan/day#Goal") == Option.Some(1u64)
+        open_note(mut s, 0)
+        update(mut s, .Edit { line: 0, value: "Revised" })
+        open_note(mut s, 1)
+        assert s.notes[0].dirty && !s.notes[1].dirty
+        assert matches(s.notes[0], "revised") && !matches(s.notes[0], "two")
+        close_note(mut s, 0)
+        assert std.sys.Fs.read_text("Day.md")? == "Revised"
+    }
+}

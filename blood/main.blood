@@ -1,17 +1,19 @@
 namespace traces
 
-struct Note { title: str, path: str, body: str, saved: str, parts: Vec<str>, links: Vec<str> }
+struct Note { title: str, path: str, body: str, saved: str, parts: Vec<str>, links: Vec<str>,
+    title_key: str, path_key: str, searchable: str,
+    dirty: bool = false, opened: bool = false, persisted: bool = true
+}
 struct State {
     notes: Vec<Note>
     current: u64 = 0
     query: str = ""
-    dirty: bool = false
     error: str = ""
 }
-enum Msg { Open(u64), New, Save, Append, Edit { line: u64, value: str }, Filter { value: str } }
+enum Msg { Open(u64), Close(u64), New, Save, Append, Edit { line: u64, value: str }, Filter { value: str } }
 
 fn note(title: str, path: str, text: str) -> Note {
-    Note { title: title.clone(), path: path.clone(), parts: lines(text), saved: text.clone(), body: text.clone(), links: wiki(text) }
+    Note { title_key: normalized(title), path_key: normalized(path), searchable: normalized(text), title: title.clone(), path: path.clone(), parts: lines(text), saved: text.clone(), body: text.clone(), links: wiki(text) }
 }
 
 fn draw(s: State, mut v: ui.View<Msg>) {
@@ -28,17 +30,26 @@ fn draw(s: State, mut v: ui.View<Msg>) {
             v.button("new", "New note", .New)
             v.scroll("files", ui.Box { h: .Fill, gap: 6.0 }) { mut v =>
                 for i in 0..s.notes.len() {
-                    if s.query == "" || search(s.notes[i].body, s.query) == .Hit || search(s.notes[i].title, s.query) == .Hit {
-                        v.button("note$i", s.notes[i].title, .Open(i))
+                    if matches(s.notes[i], s.query) {
+                        v.button("note$i", s.notes[i].path, .Open(i))
                     }
                 }
             }
         }
         v.col("note", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
+            v.row("tabs", ui.Box { gap: 5.0 }) { mut v =>
+                for i in 0..s.notes.len() {
+                    if s.notes[i].opened {
+                        let label = if s.notes[i].dirty { "${s.notes[i].title} *" } else { s.notes[i].title.clone() }
+                        v.button("tab$i", label, .Open(i))
+                        v.button("close$i", "×", .Close(i))
+                    }
+                }
+            }
             v.row("toolbar", ui.Box { align: .Center }) { mut v =>
                 v.text("title", active.title, heading)
                 v.space()
-                v.button("save", if s.dirty { "Save *" } else { "Save" }, .Save)
+                v.button("save", if active.dirty { "Save *" } else { "Save" }, .Save)
             }
             if s.error != "" { v.text("error", s.error, muted) }
             v.scroll("editor${s.current}", ui.Box { h: .Fill, style: panel }) { mut v =>
@@ -51,21 +62,14 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         v.col("links", ui.Box { w: .Fixed(190.0), h: .Fill, style: panel, gap: 10.0 }) { mut v =>
             v.text("out", "Links", heading)
             for i in 0..active.links.len() {
-                let name = target_name(active.links[i])
-                let found = false
-                for j in 0..s.notes.len() {
-                    if s.notes[j].title == name {
-                        v.button("link$i", name, .Open(j))
-                        found = true
-                        break
-                    }
-                }
-                if !found { v.text("unresolved$i", active.links[i], muted) }
+                if resolve(s.notes, active.links[i]) is .Some(j) {
+                    v.button("link$i", s.notes[j].title, .Open(j))
+                } else { v.text("unresolved$i", active.links[i], muted) }
             }
             v.text("in", "Backlinks", heading)
             for j in 0..s.notes.len() {
                 for link in s.notes[j].links {
-                    if target_name(link) == active.title { v.button("back$j", s.notes[j].title, .Open(j)); break }
+                    if resolve(s.notes, link) == Option.Some(s.current) { v.button("back$j", s.notes[j].title, .Open(j)); break }
                 }
             }
         }
@@ -75,47 +79,37 @@ fn draw(s: State, mut v: ui.View<Msg>) {
 fn update(mut s: State, move msg: Msg) needs { std.sys.Fs } {
     s.error = ""
     match msg {
-        .Filter { value } => s.query = move value
+        .Filter { value } => s.query = normalized(value.trim())
         .Append => {
-            s.notes[s.current].parts.push("")
-            s.notes[s.current].body.push("\n")
-            s.dirty = true
+            let body = "${s.notes[s.current].body}\n"
+            index_text(mut s.notes[s.current], body)
         }
         .Edit { line, value } => {
             s.notes[s.current].parts[line] = move value
             let body = join(s.notes[s.current].parts)
-            s.notes[s.current].links = wiki(body)
-            s.notes[s.current].body = move body
-            s.dirty = true
+            index_text(mut s.notes[s.current], body)
         }
-        .Open(i) => {
-            if s.dirty { s.error = "Save before switching notes." } else { s.current = i }
-        }
+        .Open(i) => open_note(mut s, i)
+        .Close(i) => close_note(mut s, i)
         .New => {
-            if s.dirty { s.error = "Save before creating a note." } else {
-                s.current = s.notes.len()
-                let draft = fresh(s.notes)
-                s.notes.push(move draft)
-                s.dirty = true
-            }
+            let draft = fresh(s.notes)
+            draft.persisted = false
+            draft.dirty = true
+            draft.opened = true
+            s.current = s.notes.len()
+            s.notes.push(move draft)
         }
-        .Save => {
-            let path = s.notes[s.current].path.clone()
-            if std.sys.Fs.exists(path) ?? true {
-                let previous = std.sys.Fs.read_text(path) catch { _ => { s.error = "Cannot read note."; return } }
-                if previous != s.notes[s.current].saved { s.error = "Note changed on disk."; return }
-            }
-            std.sys.write_text(path, s.notes[s.current].body) catch { _ => { s.error = "Save failed."; return } }
-            let saved = s.notes[s.current].body.clone()
-            s.notes[s.current].saved = move saved
-            s.dirty = false
-        }
+        .Save => s.error = save(mut s.notes[s.current])
     }
 }
 
 pub fn main() -> u8 needs { std.sys.Fs } {
     let notes = load_notes() catch { _ => return 1u8 }
-    if notes.len() == 0 { notes.push(note("Note 1", "Note 1.md", "")) }
+    if notes.len() == 0 {
+        notes.push(note("Note 1", "Note 1.md", ""))
+        notes[0].persisted = false
+    }
+    notes[0].opened = true
     provide { ui.WindowHost } {
         ui.app.run("Traces Blood", 1120.0, 740.0, State { notes: move notes }, draw,
             |mut s, move msg, mut _cmds| { update(mut s, move msg) })
@@ -136,12 +130,12 @@ test "save updates links, preserves lines and rejects external conflicts" {
         update(mut s, .Edit { line: 1, value: "[[Beta]]" })
         assert s.notes[0].links[0] == "Beta"
         update(mut s, .Save)
-        assert !s.dirty
+        assert !s.notes[s.current].dirty
         assert std.sys.Fs.read_text("Alpha.md")? == "first\n[[Beta]]"
         update(mut s, .Append)
         std.sys.write_text("Alpha.md", "external")?
         update(mut s, .Save)
-        assert s.dirty && s.error != ""
+        assert s.notes[s.current].dirty && s.error != ""
         assert std.sys.Fs.read_text("Alpha.md")? == "external"
     }
 }

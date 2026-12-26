@@ -71,3 +71,34 @@ fn wiki(data: [u8]) -> Vec<str> {
     }
     targets
 }
+
+fn normalized(text: [u8]) -> str {
+    let bytes = std.bytes.Bytes.with_capacity(text.len())
+    for i in 0..text.len() { bytes.push_byte(fold(text[i])) }
+    std.text.from_utf8_lossy(bytes.view_of())
+}
+
+// Qualified links resolve by path. Bare names are valid only when unique.
+fn resolve(notes: Vec<Note>, raw: str) -> Option<u64> {
+    let link = raw.trim()
+    let name = target_name(link)
+    let key = normalized(name)
+    while key.starts_with("./") { key = key.strip_prefix("./") ?? "" }
+    if key.starts_with("/") { key = key.strip_prefix("/") ?? "" }
+    if key == "" { return .None }
+    let qualified = link.contains("/") || normalized(link).ends_with(".md")
+    let found: Option<u64> = .None
+    let ambiguous = false
+    for i in 0..notes.len() {
+        if qualified && notes[i].path_key == "$key.md" { return .Some(i) }
+        if notes[i].title_key == key {
+            if found is .Some(_) { ambiguous = true }
+            found = .Some(i)
+        }
+    }
+    if ambiguous { .None } else { found }
+}
+
+fn matches(item: Note, query: str) -> bool {
+    query == "" || item.path_key.contains(query) || item.searchable.contains(query)
+}
