@@ -33,7 +33,7 @@ Save compares the last saved text with the file on disk and refuses conflicts.
 There is no atomic protection against simultaneous writers or path substitution.
 For optional persistence, point TRACES_BLOOD_PROFILE at a separate empty
 scratch directory. On normal quit the app stores the last relative path,
-theme, font size, Files visibility and model in traces-blood.json. Omit
+theme, font size, panel widths, graph controls, Files visibility and model in traces-blood.json. Omit
 the variable to run without settings files.
 Chat defaults to local Ollama. Clicking the provider cycles through OpenAI,
 Anthropic, Google, xAI, Codex CLI, Claude CLI, Grok CLI and Ollama, clearing the draft and conversation
@@ -50,6 +50,21 @@ access to its files and the account configured for that CLI. Codex and
 Claude receive text over stdin. Grok receives the conversation as a command
 argument, which local process viewers can see. Missing configuration stops
 the request. Tests never launch agents.
+
+## ChatGPT plan sessions
+
+Select ChatGPT in Chat, enter a supported model ID and choose Sign in with
+ChatGPT. The macOS host opens the system browser and listens on loopback
+for up to two minutes. It uses PKCE and verifies the ID token against
+OpenAI public keys before releasing a plan-scoped session to Blood.
+Blood sends Responses requests with storage disabled. No API key fallback
+is used. Sign out clears the local session. This version retains one host
+and issued client ID in app preferences, keeps the access token only in
+memory, and requires sign-in after expiry or restart. It does not implement
+refresh-token persistence, server-side revocation or multiple accounts.
+
+The automated tests use an ephemeral test key and synthetic callback and
+stream data. No live account or paid request is involved.
 
 ## Reviewing note tools
 
@@ -147,19 +162,17 @@ window. A full replacement decision requires equivalent functionality.
 - The editor uses one multiline surface. It supports selection, cut/copy/paste,
   grapheme navigation, undo/redo, soft wraps, link completion and block preview.
   Preview recognizes aliases, code spans, bold and simple emphasis. This is a
-  Markdown subset. Nested delimiters, precise font metrics, IME composition
-  display, autoscroll, spell checking and accessibility still need work.
+  Markdown subset. Nested delimiters, precise font metrics, autoscroll, spell checking and accessibility still need work.
 - Files has a collapsible tree for folders containing notes. Search exposes
   matching descendants. Saving a changed heading can rename the note after
   1.5 seconds. A collision leaves the existing paths intact.
 - Side panels can be resized. The graph supports rotation and a low-power
-  setting that suspends rotation and hides folder edges. Particle transitions,
-  settings coverage and rendering still differ from Electron.
-- Account sign-in, live API tool verification, live voice verification,
+  setting that suspends rotation and hides folder edges. Particle surfaces interpolate in 3D. Rendering and some settings differ from Electron.
+- Live sign-in, live API tool verification, live voice verification,
   end-to-end WebMCP agent verification,
-  recovery, live CLI/provider validation and production distribution remain open.
+  crash recovery, live CLI/provider validation and production distribution remain open.
 
-The runs below predate the packaged app and multiline editor. They are
+The historical runs below predate the packaged app and multiline editor. They are
 historical measurements and cannot establish performance of the new build.
 
 ## Initial measurements

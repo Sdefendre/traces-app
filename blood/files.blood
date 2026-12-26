@@ -110,12 +110,12 @@ fn recover_copy(mut s: State) needs { std.sys.Fs } {
     let err = save(mut draft)
     if err != "" { s.error = err; return }
     let path = s.notes[id].path.clone()
-    let current = std.sys.Fs.read_text(disk(s.root, path)) catch { _ =>
+    let current = std.sys.Fs.read_text(disk(s.root, path)) catch { _ => {
         s.notes[id] = move draft
         open_note(mut s, id)
         rewire(mut s.notes)
         return
-    }
+    } }
     s.notes[id] = note(basename(path), path, current)
     s.notes[id].root = s.root.clone()
     s.notes[id].opened = true

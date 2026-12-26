@@ -140,7 +140,7 @@ fn desktop(mut s: State, initial: Vec<Stamp>) needs { std.sys.Fs, std.sys.Proces
                     sh.every("surface", std.time.millis(25), .Transition)
                 }
                 if state.spinning && state.show_graph && !state.low_power {
-                    sh.every("orbit", std.time.millis(40), .Rotate(0.012))
+                    sh.every("orbit", std.time.millis(40), .Rotate(state.orbit_speed))
                 }
                 sh.every("refresh", std.time.millis(1200), .Poll)
                 sh.on_close(.Quit)

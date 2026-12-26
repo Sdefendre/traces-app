@@ -28,6 +28,9 @@ struct State {
     left_width: f32 = 220.0
     right_width: f32 = 220.0
     resize_start: f32 = 0.0
+    node_scale: f32 = 1.0
+    edge_scale: f32 = 1.0
+    orbit_speed: f32 = 0.012
     low_power: bool = false
     spinning: bool = false
     closed: Set<str> = Set.new<str>()
@@ -46,7 +49,7 @@ struct State {
     zoom: f32 = 1.0
     revision: u64 = 0
 }
-enum Msg { Recover, Compose { text: str }, Transition, Hover(f32, f32), SignIn, Tools, ApproveTool, DiscardTool, ShareTool, ShowBrowser, TitleTimer(u64), Complete(u64), LowPower, Spin, Resize(bool, ui.DragEvent), Editor, Write { value: str }, Navigate(ui.KeyIn, ui.Mods), Place(u64, bool), Extend(u64), StopSelection, Paste, Copy(bool), SelectAll, Follow { target: str }, Collapse { path: str }, Provider, Files, Settings, Dismiss, Theme, Font(f32), SetLayout(Layout), Shape, Pick(f32, f32), Preview, Undo, Redo, Insert(u64), Remove(u64), Name { value: str }, Rename, Folder, Archive, Prompt { value: str }, Model { value: str }, Send, Clear, ToggleChat, Poll, Quit, Graph, Rotate(f32), Zoom(f32), Reset, Flush(u64), Open(u64), Close(u64), New, Save, Append, Edit { line: u64, value: str }, Filter { value: str } }
+enum Msg { NodeSize, LineWidth, Speed, Recover, Compose { text: str }, Transition, Hover(f32, f32), SignIn, Tools, ApproveTool, DiscardTool, ShareTool, ShowBrowser, TitleTimer(u64), Complete(u64), LowPower, Spin, Resize(bool, ui.DragEvent), Editor, Write { value: str }, Navigate(ui.KeyIn, ui.Mods), Place(u64, bool), Extend(u64), StopSelection, Paste, Copy(bool), SelectAll, Follow { target: str }, Collapse { path: str }, Provider, Files, Settings, Dismiss, Theme, Font(f32), SetLayout(Layout), Shape, Pick(f32, f32), Preview, Undo, Redo, Insert(u64), Remove(u64), Name { value: str }, Rename, Folder, Archive, Prompt { value: str }, Model { value: str }, Send, Clear, ToggleChat, Poll, Quit, Graph, Rotate(f32), Zoom(f32), Reset, Flush(u64), Open(u64), Close(u64), New, Save, Append, Edit { line: u64, value: str }, Filter { value: str } }
 
 fn note(title: str, path: str, text: str) -> Note {
     let parts = lines(text)
@@ -78,6 +81,11 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                 v.button("settings", "Settings", .Settings)
             }
             if s.settings {
+                v.row("graph-style", ui.Box { gap: 3.0 }) { mut v =>
+                    v.button("size", "Nodes", .NodeSize)
+                    v.button("edges", "Lines", .LineWidth)
+                }
+                v.button("speed", "Orbit speed", .Speed)
                 v.button("power", if s.low_power { "Low power ✓" } else { "Low power" }, .LowPower)
                 v.button("theme", if s.light { "Dark mode" } else { "Light mode" }, .Theme)
                 v.row("font", ui.Box { gap: 6.0 }) { mut v =>
@@ -185,7 +193,10 @@ fn update(mut s: State, move msg: Msg) needs { std.sys.Fs } {
             else { let _ = s.closed.insert(move path) }
         }
         .Editor => { s.reading = false; s.show_graph = false }
-        .LowPower => s.low_power = !s.low_power
+        .NodeSize => s.node_scale = if s.node_scale >= 2.0 { 0.5 } else { s.node_scale + 0.5 }
+        .LineWidth => s.edge_scale = if s.edge_scale >= 2.0 { 0.5 } else { s.edge_scale + 0.5 }
+        .Speed => s.orbit_speed = if s.orbit_speed >= 0.024 { 0.006 } else { s.orbit_speed * 2.0 }
+        .LowPower => { s.low_power = !s.low_power; s.transition = 1.0 }
         .Spin => s.spinning = !s.spinning
         .Resize(left, ev) => {
             if ev.kind is .Start { s.resize_start = if left { s.left_width } else { s.right_width } }

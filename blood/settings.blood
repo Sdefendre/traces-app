@@ -9,9 +9,32 @@ struct Preferences {
     last: str
 }
 
+@derive(std.Json)
+struct WorkspacePrefs {
+    editor: Preferences
+    left: f32
+    right: f32
+    low_power: bool
+    node_scale: f32
+    edge_scale: f32
+    speed: f32
+}
+
 fn restore(mut s: State, data: str) -> bool {
-    let prefs = std.json.decode<Preferences>(data) catch { _ => return false }
+    let settings = std.json.decode<WorkspacePrefs>(data) catch { _ =>
+        let legacy = std.json.decode<Preferences>(data) catch { _ => return false }
+        WorkspacePrefs { editor: move legacy, left: 220.0, right: 220.0, low_power: false, node_scale: 1.0, edge_scale: 1.0, speed: 0.012 }
+    }
+    if !(settings.left >= 190.0 && settings.left <= 320.0 && settings.right >= 190.0 && settings.right <= 320.0) { return false }
+    if !(settings.node_scale >= 0.5 && settings.node_scale <= 2.0 && settings.edge_scale >= 0.5 && settings.edge_scale <= 2.0 && settings.speed >= 0.005 && settings.speed <= 0.03) { return false }
+    let prefs = settings.editor
     if !(prefs.size >= 11.0 && prefs.size <= 24.0) { return false }
+    s.left_width = settings.left
+    s.right_width = settings.right
+    s.low_power = settings.low_power
+    s.node_scale = settings.node_scale
+    s.edge_scale = settings.edge_scale
+    s.orbit_speed = settings.speed
     s.light = prefs.light
     s.font_size = prefs.size
     s.chat.model = prefs.model.clone()
@@ -27,22 +50,29 @@ fn restore(mut s: State, data: str) -> bool {
 }
 
 fn preferences(s: State) -> str {
-    std.json.encode(Preferences {
+    let prefs = Preferences {
         light: s.light, size: s.font_size, model: if s.chat.provider == 0 { s.chat.model.clone() } else { "llama3.2" },
         files: s.show_files, last: s.notes[s.current].path.clone()
-    })
+    }
+    std.json.encode(WorkspacePrefs { editor: move prefs, left: s.left_width, right: s.right_width,
+        low_power: s.low_power, node_scale: s.node_scale, edge_scale: s.edge_scale, speed: s.orbit_speed })
 }
 
 test "preferences restore only known paths and exclude note text and conversation" {
     let s = State { notes: [note("A", "A.md", "private body"), note("B", "B.md", "")] }
     s.chat.prompt = "private prompt"
+    s.node_scale = 1.5
     s.light = true
     open_note(mut s, 1)
     let data = preferences(s)
     assert !data.contains("private")
+    s.node_scale = 1.0
     s.light = false
     open_note(mut s, 0)
     assert restore(mut s, data)
     assert s.current == 1 && s.light
+    assert s.node_scale == 1.5
+    assert restore(mut s, r#"{"light":true,"size":14,"model":"local","files":true,"last":"A.md"}"#)
+    assert s.current == 0 && s.node_scale == 1.0
     assert !restore(mut s, "invalid")
 }

@@ -28,20 +28,21 @@ fn graph(s: State, mut v: ui.View<Msg>) {
         for i in 0..s.notes.len() {
             if !s.low_power {
             for dest in s.notes[i].siblings {
-                c.line(points[i].point, points[dest].point, ui.canvas.StrokeStyle { width: 0.3, ink: t.border })
+                c.line(points[i].point, points[dest].point, ui.canvas.StrokeStyle { width: 0.3 * s.edge_scale, ink: t.border })
             }
             for dest in s.notes[i].bridges {
-                c.line(points[i].point, points[dest].point, ui.canvas.StrokeStyle { width: 0.15, ink: t.border })
+                c.line(points[i].point, points[dest].point, ui.canvas.StrokeStyle { width: 0.15 * s.edge_scale, ink: t.border })
             }
             }
             for dest in s.notes[i].edges {
                 let ink = if i == s.current || dest == s.current { t.accent } else { t.border }
-                c.line(points[i].point, points[dest].point, ui.canvas.StrokeStyle.plain(ink))
+                c.line(points[i].point, points[dest].point, ui.canvas.StrokeStyle { width: s.edge_scale, ink })
             }
         }
         for i in 0..s.notes.len() {
             let size = std.f32.sqrt(s.notes[i].body.len().to_f32()) * 0.02
             let r = if i == s.current { 6.0 } else { 2.5 + points[i].depth + (if size < 2.0 { size } else { 2.0 }) }
+            r *= s.node_scale
             let color = if i == s.current { t.accent } else { t.muted }
             c.arc(points[i].point, r, 0.0, 6.283185, ui.canvas.StrokeStyle { width: r, ink: color })
         }
