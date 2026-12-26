@@ -13,14 +13,18 @@ func visible(_ pid: Int32) -> Bool {
         return (box["Width"] ?? 0) >= 600 && (box["Height"] ?? 0) >= 400
     }
 }
-func launch(_ id: Int, _ count: Int) throws -> Double {
+func launch(_ id: Int, _ count: Int, nested: Bool = false) throws -> Double {
     let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let vault = home.appendingPathComponent("vault")
     try FileManager.default.createDirectory(at: vault, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: home) }
     for i in 0..<count {
         let text = "# Note \(i+1)\n[[TracesDraft\((i+1)%count)]]\n" + String(repeating: "Sample synthetic Markdown. ", count: 150)
-        try text.write(to: vault.appendingPathComponent("TracesDraft\(i).md"), atomically: true, encoding: .utf8)
+        let dir = nested ? vault.appendingPathComponent("Set\(i / 32)") : vault
+        if nested && i % 32 == 0 {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        try text.write(to: dir.appendingPathComponent("TracesDraft\(i).md"), atomically: true, encoding: .utf8)
     }
     let app = Process()
     app.executableURL = root.appendingPathComponent(programs[id])
@@ -49,6 +53,8 @@ func launch(_ id: Int, _ count: Int) throws -> Double {
 if CommandLine.arguments.contains("--smoke") {
     _ = try launch(1, 16)
     print("Native window opened")
+    _ = try launch(1, 2048, nested: true)
+    print("Native window opened with 2048 nested notes")
     exit(0)
 }
 for count in [16, 256] {

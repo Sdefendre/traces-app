@@ -6,8 +6,13 @@ and installer are unchanged.
 
 ## Try it with disposable notes
 
-Extract the TracesBlood artifact from the successful macOS Actions run, then
-run these commands from the extracted directory containing the tarball.
+The TracesBlood artifact includes an ad hoc signed Traces Blood.app inside
+TracesBlood-app-arm64.zip. The test bundle has its own identifier and opens
+a native folder picker when launched without a vault environment variable.
+It has no Developer ID signature or notarization. Keep macOS protections on.
+
+To use the bare executable with synthetic fixtures on a test runner, run
+these commands from the extracted directory containing the tarball.
 
 ```sh
 tar -xzf TracesBlood-macOS-arm64.tar.gz
@@ -19,7 +24,7 @@ printf 'Review [[Overview]]\n' > Design.md
 TRACES_VAULT_DIR="$PWD" "$app"
 ```
 
-The working directory and TRACES_VAULT_DIR must refer to the same directory.
+When supplied, TRACES_VAULT_DIR must refer to the working directory.
 Use disposable synthetic notes only. The app scans nested Markdown files,
 watches for changes on a background task, and autosaves after 600 ms.
 Archive moves the note to a hidden sibling named `.Title.md.archived`.
@@ -31,12 +36,20 @@ scratch directory. On normal quit the app stores the last relative path,
 theme, font size, Files visibility and model in traces-blood.json. Omit
 the variable to run without settings files.
 Chat defaults to local Ollama. Clicking the provider cycles through OpenAI,
-Anthropic, Google, xAI and Ollama, clearing the draft, model and conversation
+Anthropic, Google, xAI, Codex CLI, Claude CLI, Grok CLI and Ollama, clearing the draft and conversation
 on each switch. Only Send initiates a request. Remote chat requires an
 explicit model and the corresponding TRACES_BLOOD_OPENAI_KEY,
 TRACES_BLOOD_ANTHROPIC_KEY, TRACES_BLOOD_GOOGLE_KEY or TRACES_BLOOD_XAI_KEY
 environment variable. Remote use can incur charges. Tests use synthetic
 messages and never invoke providers.
+
+CLI providers require an explicit absolute executable path in
+TRACES_BLOOD_CODEX_BIN, TRACES_BLOOD_CLAUDE_BIN or TRACES_BLOOD_GROK_BIN.
+Selecting a CLI and pressing Send starts it inside the chosen folder with
+access to its files and the account configured for that CLI. Codex and
+Claude receive text over stdin. Grok receives the conversation as a command
+argument, which local process viewers can see. Missing configuration stops
+the request. Tests never launch agents.
 
 ## Cloud reproduction
 
@@ -52,6 +65,12 @@ blood pkg lock
 blood check --all-errors
 blood test
 blood build --release -o TracesBlood
+bundle="Traces Blood.app"
+mkdir -p "$bundle/Contents/MacOS"
+cp Info.plist "$bundle/Contents/"
+cp TracesBlood "$bundle/Contents/MacOS/"
+codesign --force --sign - "$bundle"
+codesign --verify --strict "$bundle"
 swift compare.swift --smoke
 # Extract the verified v0.2.3 arm64 zip here before the next two commands.
 node index-compare.cjs
@@ -84,17 +103,24 @@ latency, energy use, or memory. In particular Electron can display a window
 before indexing completes. The native app reads files before opening its
 window. A full replacement decision requires equivalent functionality.
 
-## Remaining work
+## Desktop coverage
 
-- The native editor uses line fields. Block preview, tabs, undo/redo, cached
-  search, reading stats and wiki navigation cover only part of CodeMirror's behavior.
-- The four graph layouts use a perspective canvas. Rendering, interaction,
-  particle transitions and edge styling differ from the release.
-- Full file tree, vault chooser, full preferences, flexible panel layout,
-  recovery and accessibility testing remain open.
-- Live provider verification, account authentication, tool calls, CLI agents, realtime
-  voice and WebMCP remain open. No live provider calls were made during tests.
-- No signed installer, updater or production migration is included.
+- The editor uses one multiline surface. It supports selection, cut/copy/paste,
+  grapheme navigation, undo/redo, soft wraps, link completion and block preview.
+  Preview recognizes aliases, code spans, bold and simple emphasis. This is a
+  Markdown subset. Nested delimiters, precise font metrics, IME composition
+  display, autoscroll, spell checking and accessibility still need work.
+- Files has a collapsible tree for folders containing notes. Search exposes
+  matching descendants. Saving a changed heading can rename the note after
+  1.5 seconds. A collision leaves the existing paths intact.
+- Side panels can be resized. The graph supports rotation and a low-power
+  setting that suspends rotation and hides folder edges. Particle transitions,
+  settings coverage and rendering still differ from Electron.
+- Account sign-in, API-provider file tools, realtime voice, desktop WebMCP,
+  recovery, live CLI/provider validation and production distribution remain open.
+
+The runs below predate the packaged app and multiline editor. They are
+historical measurements and cannot establish performance of the new build.
 
 ## Initial measurements
 
