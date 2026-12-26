@@ -1,0 +1,60 @@
+// Blood benchmark driver for the deterministic 1024-byte synthetic corpus.
+// Append after scanner.blood in a `blood new` package; reads ./notes.txt.
+
+pub fn main() needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let raw = std.sys.Fs.read_text("notes.txt") ?? ""
+    let bytes: [u8] = raw
+    let notes: Vec<str> = []
+    let count = bytes.len() / 1024
+    for i in 0..count {
+        notes.push(std.text.from_utf8_lossy(bytes[i * 1024..(i + 1) * 1024]))
+    }
+
+    let queries: Vec<str> = ["the", "bLOODpilot", "absentXYZ", "[[", "a.b"]
+    let paths: Vec<str> = [
+        "Alpha.md",
+        "Projects/Beta.md",
+        "Archive/Dup.md",
+        "Other/Dup.md",
+        "Shared/Index.md",
+        "Other/Index.md",
+    ]
+
+    let qidx: u64 = 0
+    for query in queries {
+        let hits: u64 = 0
+        for note in notes {
+            if search(note, query) == .Hit { hits = hits + 1 }
+        }
+        std.sys.Stdio.write_out("Q $qidx $hits\n")?
+        qidx = qidx + 1
+    }
+
+    let links: u64 = 0
+    let resolved: u64 = 0
+    for note in notes {
+        let targets = wiki(note)
+        links = links + targets.len()
+        for target in targets {
+            if resolve_index(paths, target) > 0 { resolved = resolved + 1 }
+        }
+    }
+    std.sys.Stdio.write_out("CHECK $links $resolved\n")?
+
+    for round in 0..7 {
+        let search_start = std.sys.Clock.now()
+        let hits: u64 = 0
+        for query in queries {
+            for note in notes {
+                if search(note, query) == .Hit { hits = hits + 1 }
+            }
+        }
+        let search_end = std.sys.Clock.now()
+        let links_round: u64 = 0
+        for note in notes {
+            links_round = links_round + wiki(note).len()
+        }
+        let wiki_end = std.sys.Clock.now()
+        std.sys.Stdio.write_out("TIME $round ${search_end - search_start} ${wiki_end - search_end} $hits $links_round\n")?
+    }
+}

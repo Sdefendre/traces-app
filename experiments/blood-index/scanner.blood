@@ -1,0 +1,341 @@
+// Blood v0.0.23 ASCII indexing prototype.
+// Pure in-memory: case-insensitive literal search, Markdown wiki-target
+// extraction (aliases, headings, fenced and inline code), and path resolution.
+// ASCII-only folding/trimming; forward-slash normalized vault paths assumed.
+
+@derive(Eq)
+enum SearchResult { Invalid, Hit, Miss }
+
+fn whitespace(c: u8) -> bool {
+    c == 32 || (c >= 9 && c <= 13)
+}
+
+fn is_sep(c: u8) -> bool {
+    c == 47 || c == 92
+}
+
+fn bounds(data: [u8]) -> (u64, u64) {
+    let start: u64 = 0
+    let end = data.len()
+    while start < end && whitespace(data[start]) { start = start + 1 }
+    while end > start && whitespace(data[end - 1]) { end = end - 1 }
+    (start, end)
+}
+
+fn fold(c: u8) -> u8 {
+    if c >= 65 && c <= 90 { c + 32 } else { c }
+}
+
+fn search(data: [u8], query: [u8]) -> SearchResult {
+    let (start, end) = bounds(query)
+    let size = end - start
+    if size == 0 { return .Invalid }
+    if size > data.len() { return .Miss }
+    for i in 0..=(data.len() - size) {
+        let j: u64 = 0
+        while j < size && fold(data[i + j]) == fold(query[start + j]) {
+            j = j + 1
+        }
+        if j == size { return .Hit }
+    }
+    .Miss
+}
+
+fn has_md_ext_at(data: [u8], start: u64, end: u64) -> bool {
+    end - start >= 3
+        && data[end - 3] == 46
+        && fold(data[end - 2]) == 109
+        && fold(data[end - 1]) == 100
+}
+
+// Closing fence must repeat the opening fence character exactly marker_len times,
+// followed only by spaces/tabs and then a newline or EOF. Returns the index just
+// after the code block, 0 when no complete opening fence begins at p.
+fn fence_end(data: [u8], p: u64) -> u64 {
+    let n = data.len()
+    let i = p
+    while i < n && (data[i] == 32 || data[i] == 9) { i = i + 1 }
+    if i >= n { return 0 }
+    let ch = data[i]
+    if ch != 96 && ch != 126 { return 0 }
+    let marker_start = i
+    while i < n && data[i] == ch { i = i + 1 }
+    let marker_len = i - marker_start
+    if marker_len < 3 { return 0 }
+    while i < n && data[i] != 10 { i = i + 1 }
+    if i >= n { return 0 }
+    let line = i + 1
+    while line < n {
+        let j = line
+        while j < n && (data[j] == 32 || data[j] == 9) { j = j + 1 }
+        if j + marker_len <= n {
+            let k: u64 = 0
+            while k < marker_len && data[j + k] == ch { k = k + 1 }
+            if k == marker_len {
+                let m = j + marker_len
+                while m < n && (data[m] == 32 || data[m] == 9) { m = m + 1 }
+                if m >= n { return n }
+                if data[m] == 10 { return m }
+            }
+        }
+        while line < n && data[line] != 10 { line = line + 1 }
+        if line < n { line = line + 1 }
+    }
+    n
+}
+
+// Extract [[target]] / [[target|alias]] / [[target#heading|alias]] in order.
+// Aliases are dropped; headings and duplicates are kept; targets are ASCII-trimmed.
+// Fenced code blocks and inline backtick spans are skipped.
+fn wiki(data: [u8]) -> Vec<str> {
+    let targets: Vec<str> = []
+    let n = data.len()
+    let p: u64 = 0
+    while p < n {
+        if p == 0 || data[p - 1] == 10 {
+            let f = fence_end(data, p)
+            if f != 0 {
+                p = f
+                continue
+            }
+        }
+
+        if data[p] == 96 {
+            let run_end = p
+            while run_end < n && data[run_end] == 96 { run_end = run_end + 1 }
+            let run = run_end - p
+            let q = run_end
+            let close = n
+            while q + run <= n {
+                if data[q] == 96 {
+                    let k: u64 = 0
+                    while k < run && data[q + k] == 96 { k = k + 1 }
+                    if k == run {
+                        close = q
+                        break
+                    }
+                    q = q + k
+                } else {
+                    q = q + 1
+                }
+            }
+            if close < n {
+                p = close + run
+                continue
+            }
+            p = p + 1
+            continue
+        }
+
+        if p + 1 < n && data[p] == 91 && data[p + 1] == 91 {
+            let tstart = p + 2
+            let q = tstart
+            while q < n && data[q] != 93 && data[q] != 124 { q = q + 1 }
+            if q > tstart && q < n {
+                if data[q] == 93 && q + 1 < n && data[q + 1] == 93 {
+                    let (a, b) = bounds(data[tstart..q])
+                    if b > a {
+                        targets.push(std.text.from_utf8_lossy(data[tstart + a..tstart + b]))
+                    } else {
+                        targets.push("")
+                    }
+                    p = q + 2
+                    continue
+                }
+                if data[q] == 124 {
+                    let r = q + 1
+                    while r < n && data[r] != 93 { r = r + 1 }
+                    if r > q + 1 && r + 1 < n && data[r + 1] == 93 {
+                        let (a, b) = bounds(data[tstart..q])
+                        if b > a {
+                            targets.push(std.text.from_utf8_lossy(data[tstart + a..tstart + b]))
+                        } else {
+                            targets.push("")
+                        }
+                        p = r + 2
+                        continue
+                    }
+                }
+            }
+            p = p + 1
+            continue
+        }
+
+        p = p + 1
+    }
+    targets
+}
+
+fn norm_eq(
+    a: [u8], ai: u64, an: u64,
+    b: [u8], bi: u64, bn: u64,
+    lower: bool
+) -> bool {
+    while ai < an && bi < bn {
+        if is_sep(a[ai]) {
+            while ai < an && is_sep(a[ai]) { ai = ai + 1 }
+            if bi >= bn || !is_sep(b[bi]) { return false }
+            while bi < bn && is_sep(b[bi]) { bi = bi + 1 }
+            continue
+        }
+        if is_sep(b[bi]) { return false }
+        if lower {
+            if fold(a[ai]) != fold(b[bi]) { return false }
+        } else {
+            if a[ai] != b[bi] { return false }
+        }
+        ai = ai + 1
+        bi = bi + 1
+    }
+    ai >= an && bi >= bn
+}
+
+fn norm_eq_with_ext(
+    path: [u8],
+    target: [u8], ts: u64, te: u64,
+    has_md: bool, lower: bool
+) -> bool {
+    let plen = path.len()
+    if has_md {
+        return norm_eq(path, 0, plen, target, ts, te, lower)
+    }
+    if plen < 3 { return false }
+    if lower {
+        if fold(path[plen - 3]) != 46
+            || fold(path[plen - 2]) != 109
+            || fold(path[plen - 1]) != 100 { return false }
+    } else {
+        if path[plen - 3] != 46
+            || path[plen - 2] != 109
+            || path[plen - 1] != 100 { return false }
+    }
+    norm_eq(path, 0, plen - 3, target, ts, te, lower)
+}
+
+fn basename_fold_eq(path: [u8], target: [u8], ts: u64, te: u64) -> bool {
+    let plen = path.len()
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < plen {
+        if is_sep(path[i]) { start = i + 1 }
+        i = i + 1
+    }
+    let end = plen
+    if has_md_ext_at(path, start, end) { end = end - 3 }
+    if end <= start { return false }
+    norm_eq(path, start, end, target, ts, te, true)
+}
+
+// Returns the 1-based index into paths, or 0 when empty/ambiguous/unresolved.
+// Mirrors parseNoteTarget/resolveLink with ASCII folding:
+//   - strip heading after '#', trim, normalize separators and leading ./ or /
+//   - explicit paths and *.md targets prefer exact matches; a missing explicit
+//     folder path never falls back to a basename match
+//   - bare names resolve only when exactly one note has that basename
+//   - duplicate basenames are ambiguous and return 0
+fn resolve_index(paths: Vec<str>, raw_target: [u8]) -> u64 {
+    let (ra, rb) = bounds(raw_target)
+    if rb <= ra { return 0 }
+
+    let hash = rb
+    let h = ra
+    while h < rb {
+        if raw_target[h] == 35 {
+            hash = h
+            break
+        }
+        h = h + 1
+    }
+
+    let ps = ra
+    let pe = hash
+    while ps < pe && whitespace(raw_target[ps]) { ps = ps + 1 }
+    while pe > ps && whitespace(raw_target[pe - 1]) { pe = pe - 1 }
+    if pe <= ps { return 0 }
+
+    let prefer = false
+    let q = ps
+    while q < pe {
+        if is_sep(raw_target[q]) { prefer = true }
+        q = q + 1
+    }
+
+    let s = ps
+    let changed = true
+    while changed {
+        changed = false
+        while s < pe && is_sep(raw_target[s]) {
+            s = s + 1
+            changed = true
+        }
+        while s + 1 < pe && raw_target[s] == 46 && is_sep(raw_target[s + 1]) {
+            s = s + 2
+            changed = true
+        }
+    }
+    if s >= pe { return 0 }
+
+    let has_md = has_md_ext_at(raw_target, s, pe)
+    if has_md { prefer = true }
+
+    if prefer {
+        let i: u64 = 0
+        while i < paths.len() {
+            if norm_eq(paths[i], 0, paths[i].len(), raw_target, s, pe, false) {
+                return i + 1
+            }
+            i = i + 1
+        }
+        i = 0
+        while i < paths.len() {
+            if norm_eq_with_ext(paths[i], raw_target, s, pe, has_md, false) {
+                return i + 1
+            }
+            i = i + 1
+        }
+        i = 0
+        while i < paths.len() {
+            if norm_eq(paths[i], 0, paths[i].len(), raw_target, s, pe, true) {
+                return i + 1
+            }
+            i = i + 1
+        }
+        i = 0
+        while i < paths.len() {
+            if norm_eq_with_ext(paths[i], raw_target, s, pe, has_md, true) {
+                return i + 1
+            }
+            i = i + 1
+        }
+        let has_slash = false
+        let j = s
+        while j < pe {
+            if is_sep(raw_target[j]) { has_slash = true }
+            j = j + 1
+        }
+        if has_slash { return 0 }
+    }
+
+    let bs = s
+    let j = s
+    while j < pe {
+        if is_sep(raw_target[j]) { bs = j + 1 }
+        j = j + 1
+    }
+    let be = pe
+    if has_md_ext_at(raw_target, bs, pe) { be = pe - 3 }
+    if be <= bs { return 0 }
+
+    let found: u64 = 0
+    let count: u64 = 0
+    let k: u64 = 0
+    while k < paths.len() {
+        if basename_fold_eq(paths[k], raw_target, bs, be) {
+            count = count + 1
+            found = k + 1
+        }
+        k = k + 1
+    }
+    if count == 1 { return found }
+    0
+}
