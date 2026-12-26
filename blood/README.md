@@ -190,13 +190,13 @@ window. A full replacement decision requires equivalent functionality.
 
 - The editor uses one multiline surface. It supports selection, cut/copy/paste,
   grapheme navigation, undo/redo, soft wraps, link completion and block preview.
-  Command-F opens literal, case-sensitive find and replace. Command-G and
+  Command-F opens find and replace. Both literal and regex searches use literal replacement text. Command-G and
   Shift-Command-G move through matches while the document has focus. The
   editor displays logical line numbers and follows the caret in wrapped rows.
   Preview supports headings through level four, quotes, lists, aliases, code
   spans, bold and simple emphasis. Missing links create sibling notes.
   Source highlighting covers headings, quotes, links, emphasis and code.
-  Full nested formatting, regex search, precise font metrics,
+  Full nested formatting, zero-width regex matches, precise font metrics,
   smooth scrolling and accessibility remain incomplete. Command-; checks
   spelling using macOS and selects the next flagged word. Choose a
   suggestion to replace it or Next to skip. Corrections support undo.
@@ -210,7 +210,18 @@ window. A full replacement decision requires equivalent functionality.
   setting that suspends rotation, starfield rendering and galaxy attraction and hides folder edges. Labels prioritize the active note and omit overlaps. Particle surfaces interpolate in 3D. Rendering and some settings differ from Electron.
 - Live sign-in, live API tool verification, live voice verification,
   end-to-end WebMCP agent verification,
-  physical crash testing, live Keychain and spelling checks, CLI/provider validation and production distribution remain open.
+  live provider and CLI sessions, and production distribution remain open.
+
+## Native integration checks
+
+The macOS workflow uses a unique synthetic Keychain service to check rotation,
+restore and removal. It calls the system spelling service and creates a WebRTC
+offer without microphone capture. A separate instrumented build writes a draft
+before a forced process kill. The harness changes the original, restarts, saves
+the recovered copy and checks both files. It also runs the Ollama adapter against
+a loopback fixture and three CLI adapters against a synthetic executable.
+The packaged app excludes the test entry points. These checks use no personal
+notes, sign-ins or live provider calls.
 
 The historical runs below predate the packaged app and multiline editor. They are
 historical measurements and cannot establish performance of the new build.

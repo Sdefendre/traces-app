@@ -143,3 +143,14 @@ test('voice vault access requires opt-in and returns only the reviewed result', 
   app.channel.onmessage(event)
   assert.equal(app.messages.at(-1),'stop')
 })
+
+test('browser tools tolerate missing fields and respect cancellation before dispatch', async () => {
+  const app = await load()
+  for (const tool of app.tools.values()) {
+    assert.equal(tool.annotations.readOnlyHint, true)
+    assert.equal(await tool.execute({}), '')
+    await assert.rejects(tool.execute({}, {signal:AbortSignal.abort()}), {name:'AbortError'})
+  }
+  assert.deepEqual(app.messages, ['search-notes', 'open-note'])
+  app.leave()
+})

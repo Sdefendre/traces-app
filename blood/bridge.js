@@ -25,10 +25,10 @@ async function register() {
       await context.registerTool({
         name, description,
         inputSchema: {type:'object', properties:{[key]:{type:'string'}}, required:[key]},
-        annotations: {readOnlyHint:name === 'search-notes', untrustedContentHint:true},
+        annotations: {readOnlyHint:true, untrustedContentHint:true},
         async execute(input, options) {
           options?.signal?.throwIfAborted()
-          const result = await send(name, input[key])
+          const result = await send(name, typeof input?.[key] === 'string' ? input[key] : '')
           options?.signal?.throwIfAborted()
           return result
         }
