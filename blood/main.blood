@@ -193,10 +193,7 @@ fn update(mut s: State, move msg: Msg) needs { std.sys.Fs } {
         .Flush(_) => {}
         .Poll => {}
         .Quit => {}
-        .Follow { target } => {
-            if resolve(s.notes, target) is .Some(id) { open_note(mut s, id) }
-            else { s.show_files = true; s.query = normalized(target_name(target)) }
-        }
+        .Follow { target } => follow_link(mut s, target)
         .Collapse { path } => {
             if s.closed.contains(path) { let _ = s.closed.remove(path) }
             else { let _ = s.closed.insert(move path) }

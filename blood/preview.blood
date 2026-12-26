@@ -12,10 +12,27 @@ fn statistics(text: [u8], count: u64) -> str {
     "$words words    $chars characters    $count lines    $minutes min"
 }
 
-fn fence_marker(text: str) -> str {
-    if text.starts_with("```") { return "```" }
-    if text.starts_with("~~~") { return "~~~" }
-    ""
+fn fence_marker(data: [u8]) -> str {
+    let start: u64 = 0
+    while start < data.len() && data[start] == 32 { start += 1 }
+    if start > 3 || start == data.len() || (data[start] != 96 && data[start] != 126) { return "" }
+    let end = start
+    while end < data.len() && data[end] == data[start] { end += 1 }
+    if end - start < 3 { return "" }
+    if data[start] == 96 && std.bytes.find_byte(data, end, data.len(), 96) < data.len() { return "" }
+    slice_text(data, start, end)
+}
+
+fn closes_fence(line: str, fence: str) -> bool {
+    let marker = fence_marker(line)
+    marker.starts_with(fence) && line.trim() == marker
+}
+
+fn ordered_prefix(data: [u8]) -> u64 {
+    let i: u64 = 0
+    while i < data.len() && data[i] >= 48 && data[i] <= 57 { i += 1 }
+    if i > 0 && std.bytes.starts_with(data[i..], ". ") { return i + 2 }
+    0
 }
 
 fn preview(item: Note, light: bool, mut v: ui.View<Msg>) {
@@ -25,24 +42,43 @@ fn preview(item: Note, light: bool, mut v: ui.View<Msg>) {
     let normal = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_REGULAR) })
     let code = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_MONO), color: .Some(t.accent) })
     let fence = ""
+    let number: u64 = 0
     v.scroll("reader", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
         for i in 0..item.parts.len() {
             let line = item.parts[i]
-            let marker = fence_marker(line.trim())
+            let marker = fence_marker(line)
+            let trimmed = line.trim()
+            let prefix = ordered_prefix(trimmed)
+            if prefix == 0 { number = 0 }
             if fence != "" {
-                if marker == fence { fence = "" }
+                if closes_fence(line, fence) { fence = "" }
                 else { v.text("code$i", line, code) }
             } else if marker != "" { fence = marker.clone() }
-            else if line.starts_with("# ") { v.text("h$i", line.strip_prefix("# ") ?? "", title) }
-            else if line.starts_with("## ") { v.text("h$i", line.strip_prefix("## ") ?? "", sub) }
-            else if line.starts_with("### ") { v.text("h$i", line.strip_prefix("### ") ?? "", sub) }
-            else if line.starts_with("- ") || line.starts_with("* ") {
-                let bytes: [u8] = line
-                let rest = std.text.from_utf8_lossy(bytes[2..])
+            else if line.starts_with("# ") { paragraph(line.strip_prefix("# ") ?? "", i, title, code, mut v) }
+            else if line.starts_with("## ") { paragraph(line.strip_prefix("## ") ?? "", i, sub, code, mut v) }
+            else if line.starts_with("### ") { paragraph(line.strip_prefix("### ") ?? "", i, sub, code, mut v) }
+            else if line.starts_with("#### ") { paragraph(line.strip_prefix("#### ") ?? "", i, sub, code, mut v) }
+            else if trimmed == ">" || trimmed.starts_with("> ") || trimmed.starts_with(">\t") {
+                let rest = trimmed.strip_prefix(">") ?? ""
+                paragraph("│ $rest", i, normal, code, mut v)
+            } else if prefix > 0 {
+                number += 1
+                let rest = slice_text(trimmed, prefix, trimmed.len())
+                paragraph("$number. $rest", i, normal, code, mut v)
+            } else if trimmed.starts_with("- ") || trimmed.starts_with("* ") {
+                let rest = slice_text(trimmed, 2, trimmed.len())
                 paragraph("• $rest", i, normal, code, mut v)
-            } else { paragraph(line, i, normal, code, mut v) }
+            } else if trimmed != "" { paragraph(line, i, normal, code, mut v) }
         }
     }
+}
+
+test "fences respect indentation, run lengths, trailing info and marker family" {
+    assert fence_marker("   ~~~~js") == "~~~~"
+    assert fence_marker("    ~~~") == "" && fence_marker("```inline```") == ""
+    assert !closes_fence("~~~", "~~~~") && !closes_fence("~~~~info", "~~~~")
+    assert closes_fence("  ~~~~~  ", "~~~~")
+    assert ordered_prefix("12. First") == 4 && ordered_prefix("1.st") == 0
 }
 
 test "status counts Unicode scalars and empty lines" {

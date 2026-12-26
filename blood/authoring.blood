@@ -3,10 +3,10 @@ namespace traces
 fn heading(item: Note) -> str {
     let fence = ""
     for line in item.parts {
-        let marker = fence_marker(line.trim())
+        let marker = fence_marker(line)
         if marker != "" {
             if fence == "" { fence = marker.clone() }
-            else if marker == fence { fence = "" }
+            else if closes_fence(line, fence) { fence = "" }
             continue
         }
         if fence != "" || !line.starts_with("# ") { continue }
@@ -102,4 +102,52 @@ test "completion replaces the unfinished link including an existing closer" {
     point_at(mut s.notes[0], 3, false)
     complete_link(mut s, 1)
     assert s.notes[0].body == "[[/Work/D.md]]" && s.notes[0].edges[0] == 1
+}
+
+fn follow_link(mut s: State, target: str) needs { std.sys.Fs } {
+    if resolve(s.notes, target) is .Some(id) { open_note(mut s, id); return }
+    let name = target_name(target).trim()
+    while name.starts_with("./") { name = name.strip_prefix("./") ?? "" }
+    let key = normalized(name)
+    for item in s.notes {
+        if item.title_key == key || item.path_key == "$key.md" {
+            s.show_files = true
+            s.query = key.clone()
+            return
+        }
+    }
+    let invalid: Vec<str> = ["<", ">", ":", "\"", "/", "\\", "|", "?", "*"]
+    for symbol in invalid { name = std.text.replace(name, symbol, "") }
+    name = name.trim()
+    if !valid_name(name) { s.error = "Invalid note title."; return }
+    let path = sibling(s.notes[s.current].path, "$name.md")
+    let draft = note(name, path, "# $name\n\n")
+    draft.root = s.root.clone()
+    draft.persisted = false
+    draft.dirty = true
+    s.error = save(mut draft)
+    if s.error != "" { return }
+    let next = s.notes.len()
+    s.notes.push(move draft)
+    open_note(mut s, next)
+    s.reading = false
+    rewire(mut s.notes)
+}
+
+test "preview opens new sibling notes and disambiguates duplicate titles without writing" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("Plans")?
+        std.sys.write_text("Plans/A.md", "[[Next]]")?
+        std.sys.write_text("Plans/Z.md", "")?
+        std.sys.write_text("Z.md", "")?
+        let s = State { notes: load_notes()?, reading: true }
+        follow_link(mut s, "Z")
+        assert s.query == "z" && s.notes.len() == 3
+        follow_link(mut s, "Next#Intro")
+        assert s.current == 3 && !s.reading
+        assert std.sys.Fs.read_text("Plans/Next.md")? == "# Next\n\n"
+        assert s.notes[0].edges[0] == 3
+        follow_link(mut s, "Next")
+        assert s.notes.len() == 4
+    }
 }
