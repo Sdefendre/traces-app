@@ -20,7 +20,12 @@ fn chat_panel(chat: Chat, light: bool, mut v: ui.View<Msg>) {
     let accent = v.style(ui.Style { color: .Some(t.accent) })
     let body = v.style(ui.Style { color: .Some(t.muted) })
     v.button("provider", provider_name(chat.provider), .Provider)
+    if chat.provider >= 5 {
+        v.text("notice", "CLI can access this folder.", accent)
+        if chat.provider == 7 { v.text("argv", "Prompt visible in argv.", accent) }
+    } else {
     v.field("model", "Model", chat.model, ui.FieldSpec {}, |move val| .Model { value: move val })
+    }
     v.scroll("history", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
         for i in 0..chat.history.len() {
             let entry = chat.history[i]
@@ -61,7 +66,7 @@ fn ask_local(request: ChatRequest) -> Turn needs { std.sys.Process } {
 fn assistant(inbox: std.sync.Channel<Delivery>, replies: std.sync.Channel<Turn>) needs { std.sys.Process } {
     loop {
         let request = inbox.recv() catch { _ => break }
-        let reply = if request.provider == "Ollama" { ask_local(request.request) } else { remote(request) }
+        let reply = if request.provider == "Ollama" { ask_local(request.request) } else if is_agent(request.provider) { run_agent(request) } else { remote(request) }
         let _ = replies.try_send(move reply)
     }
 }

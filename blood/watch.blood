@@ -146,10 +146,10 @@ fn desktop(mut s: State, initial: Vec<Stamp>) needs { std.sys.Fs, std.sys.Proces
             { _win, state, mut v => draw(state, mut v) },
             { mut state, move msg, mut cmds =>
                 if msg is .Send {
-                    if !state.chat.busy && state.chat.prompt.trim() != "" && state.chat.model.trim() != "" {
+                    if !state.chat.busy && state.chat.prompt.trim() != "" && (state.chat.provider >= 5 || state.chat.model.trim() != "") {
                         let turns = state.chat.history.clone()
                         turns.push(Turn { role: "user", content: state.chat.prompt.clone() })
-                        if inbox.try_send(Delivery { key: selected_key(provider_name(state.chat.provider)), provider: provider_name(state.chat.provider), request: ChatRequest { model: state.chat.model.clone(), messages: turns.clone() } }) is .Ok(_) {
+                        if inbox.try_send(delivery(state, turns.clone())) is .Ok(_) {
                             state.chat.history = move turns
                             state.chat.busy = true
                             state.chat.prompt = ""

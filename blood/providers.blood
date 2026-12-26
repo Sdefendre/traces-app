@@ -1,6 +1,6 @@
 namespace traces
 
-struct Delivery { key: str, provider: str, request: ChatRequest }
+struct Delivery { home: str = "", binary: str = "", directory: str = "", key: str, provider: str, request: ChatRequest }
 
 @derive(std.Json)
 struct Choices { choices: Vec<ChatResponse> }
@@ -20,7 +20,7 @@ struct Candidate { content: Content }
 struct GeminiReply { candidates: Vec<Candidate> }
 
 fn provider_name(i: u64) -> str {
-    let names: Vec<str> = ["Ollama", "OpenAI", "Anthropic", "Google", "xAI"]
+    let names: Vec<str> = ["Ollama", "OpenAI", "Anthropic", "Google", "xAI", "Codex CLI", "Claude CLI", "Grok CLI"]
     names[i].clone()
 }
 

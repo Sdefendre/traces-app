@@ -1,0 +1,67 @@
+namespace traces
+
+fn is_agent(name: str) -> bool {
+    name == "Codex CLI" || name == "Claude CLI" || name == "Grok CLI"
+}
+
+fn agent_prompt(turns: Vec<Turn>) -> str {
+    let prompt = "You are in a Traces Markdown folder. Answer the last user message.\n"
+    for turn in turns { prompt.push("\n${turn.role}: ${turn.content}\n") }
+    prompt
+}
+
+fn delivery(s: State, move turns: Vec<Turn>) -> Delivery needs { std.sys.Env } {
+    let name = provider_name(s.chat.provider)
+    let request = ChatRequest { model: s.chat.model.clone(), messages: move turns }
+    let job = Delivery { provider: name.clone(), request: move request, key: selected_key(name) }
+    if !is_agent(name) { return move job }
+    job.directory = s.root.clone()
+    job.home = std.sys.Env.var("HOME") ?? ""
+    if name == "Codex CLI" { job.binary = std.sys.Env.var("TRACES_BLOOD_CODEX_BIN") ?? "" }
+    if name == "Claude CLI" { job.binary = std.sys.Env.var("TRACES_BLOOD_CLAUDE_BIN") ?? "" }
+    if name == "Grok CLI" { job.binary = std.sys.Env.var("TRACES_BLOOD_GROK_BIN") ?? "" }
+    move job
+}
+
+fn agent_command(job: Delivery) -> Option<std.sys.Command> {
+    if !job.binary.starts_with("/") || !job.directory.starts_with("/") || !job.home.starts_with("/") { return .None }
+    let cmd = std.sys.command(job.binary)
+    cmd.cwd = job.directory.clone()
+    cmd.env = .Some(["HOME=${job.home}", "PATH=/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin", "LANG=en_US.UTF-8"])
+    cmd.timeout_ns = 120000000000u64
+    if job.provider == "Codex CLI" {
+        cmd.args = ["exec", "--sandbox", "workspace-write", "--skip-git-repo-check", "-"]
+    } else if job.provider == "Claude CLI" {
+        cmd.args = ["-p", "--output-format", "text"]
+    } else if job.provider == "Grok CLI" {
+        cmd.args = ["-p", agent_prompt(job.request.messages), "--cwd", job.directory.clone(), "--no-alt-screen", "--no-auto-update"]
+    } else { return .None }
+    .Some(move cmd)
+}
+
+fn run_agent(job: Delivery) -> Turn needs { std.sys.Process } {
+    let error = Turn { role: "error", content: "Check the selected CLI path and sign-in." }
+    let .Some(cmd) = agent_command(job) else { return move error }
+    let child = std.sys.spawn_stdin(cmd) catch { _ => return move error }
+    if job.provider != "Grok CLI" {
+        child.write_all(agent_prompt(job.request.messages)) catch { _ => { child.abort(); return move error } }
+    }
+    let output = child.close() catch { _ => return move error }
+    if output.status is .Code { code: 0 } && output.stdout.trim() != "" {
+        return Turn { role: "assistant", content: output.stdout.trim() }
+    }
+    move error
+}
+
+test "agent commands require explicit executable and vault with no fallback" {
+    let job = Delivery { provider: "Codex CLI", key: "", home: "/synthetic", directory: "/synthetic/notes",
+        request: ChatRequest { model: "", messages: [Turn { role: "user", content: "synthetic prompt" }] } }
+    assert agent_command(job) is .None
+    job.binary = "/synthetic/codex"
+    if agent_command(job) is .Some(cmd) {
+        assert cmd.cwd == job.directory && cmd.args[0] == "exec"
+        for arg in cmd.args { assert !arg.contains("synthetic prompt") }
+    } else { assert false }
+    job.provider = "unknown"
+    assert agent_command(job) is .None
+}
