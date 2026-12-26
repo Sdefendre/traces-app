@@ -6,7 +6,8 @@ fn document_event(move e: ui.InputEvent, text: str, rows: Vec<Fragment>, cell: f
         .Move => if dragging { .Send(.Extend(locate(text, rows, cell, height, e.x, e.y))) } else { .Pass }
         .Up { button: _ } => .Send(.StopSelection)
         .Cancel => .Send(.StopSelection)
-        .Blur => .Send(.StopSelection)
+        .Blur => .Send(.Compose { text: "" })
+        .Composing { text, .. } => .Send(.Compose { text: move text })
         .Text { text } => .Send(.Write { value: move text })
         .Key { key, repeat: _ } => {
             if key is .Char { ch } {
@@ -27,7 +28,7 @@ fn document_event(move e: ui.InputEvent, text: str, rows: Vec<Fragment>, cell: f
     }
 }
 
-fn document_view(item: Note, size: f32, light: bool, available: f32, dragging: bool, mut v: ui.View<Msg>) {
+fn document_view(item: Note, composition: str, size: f32, light: bool, available: f32, dragging: bool, mut v: ui.View<Msg>) {
     let t = if light { ui.Theme.light() } else { ui.Theme.dark() }
     let font = ui.Font.sized(size, ui.FACE_MONO)
     let cell = v.measure_text("M", font)
@@ -49,6 +50,7 @@ fn document_view(item: Note, size: f32, light: bool, available: f32, dragging: b
                     if left > 0 { v.text("before", slice_text(line, 0, left), ordinary) }
                     if left < right { v.text("selection", slice_text(line, left, right), highlight) }
                     if a == b && a >= offset && (a < end || (a == end && !rows[i].continues)) {
+                        if composition != "" { v.text("composition", composition, highlight) }
                         v.text_box("caret", "", .Fixed(2.0), .Fixed(size + 3.0), cursor)
                     }
                     if right < line.len() { v.text("after", slice_text(line, right, line.len()), ordinary) }

@@ -98,3 +98,45 @@ test "rename refuses a collision, preserves the folder and archives reversibly" 
         assert !valid_name("../Escape")
     }
 }
+
+// Keep both versions when autosave detects an external change.
+fn recover_copy(mut s: State) needs { std.sys.Fs } {
+    let id = s.current
+    if !s.notes[id].dirty { return }
+    let draft = fresh(s.notes)
+    draft.root = s.root.clone()
+    draft.persisted = false
+    index_text(mut draft, s.notes[id].body)
+    let err = save(mut draft)
+    if err != "" { s.error = err; return }
+    let path = s.notes[id].path.clone()
+    let current = std.sys.Fs.read_text(disk(s.root, path)) catch { _ =>
+        s.notes[id] = move draft
+        open_note(mut s, id)
+        rewire(mut s.notes)
+        return
+    }
+    s.notes[id] = note(basename(path), path, current)
+    s.notes[id].root = s.root.clone()
+    s.notes[id].opened = true
+    s.notes.push(move draft)
+    let last = s.notes.len() - 1
+    open_note(mut s, last)
+    rewire(mut s.notes)
+}
+
+test "conflict recovery preserves both external content and the unsaved draft" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("A.md", "old")?
+        let s = State { notes: load_notes()? }
+        change_body(mut s, "local draft")
+        std.sys.write_text("A.md", "external")?
+        update(mut s, .Save)
+        assert s.error != ""
+        update(mut s, .Recover)
+        assert s.notes.len() == 2 && s.current == 1
+        assert std.sys.Fs.read_text("A.md")? == "external"
+        assert std.sys.Fs.read_text(s.notes[1].path)? == "local draft"
+        assert !s.notes[1].dirty && s.notes[0].body == "external"
+    }
+}

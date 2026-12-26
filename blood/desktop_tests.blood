@@ -27,3 +27,13 @@ test "desktop routes focus, committed Unicode and Return through the rendered ed
     scene.input_with(mut s, .Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true } }, draw, dispatch_test)
     assert s.notes[0].body == "Cafétext"
 }
+
+test "input composition remains provisional until commit" {
+    provide { std.sys.MemFs } {
+        let s = State { notes: [note("A", "A.md", "")] }
+        update(mut s, .Compose { text: "か" })
+        assert s.notes[0].body == "" && s.revision == 0
+        update(mut s, .Write { value: "課" })
+        assert s.notes[0].body == "課" && s.composition == "" && s.revision == 1
+    }
+}
