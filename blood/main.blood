@@ -9,6 +9,7 @@ struct Note { title: str, path: str, body: str, saved: str, parts: Vec<str>, lin
     undo: Vec<str> = [], redo: Vec<str> = []
     targets: Vec<Option<u64>> = []
     siblings: Vec<u64> = [], bridges: Vec<u64> = []
+    neighbors: Vec<u64> = []
     edges: Vec<u64> = []
     status: str,
     title_key: str, path_key: str, searchable: str,
@@ -119,9 +120,11 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                 }
                 v.button("startup", if s.graph_start { "Start in graph" } else { "Start in last note" }, .GraphStart)
                 v.button("labels", if s.labels { "Labels ✓" } else { "Labels" }, .Labels)
+                v.describe_switch(s.labels)
                 v.button("color", if s.accent_edges { "Accent lines" } else { "Muted lines" }, .AccentEdges)
                 v.button("speed", "Orbit speed", .Speed)
                 v.button("power", if s.low_power { "Low power ✓" } else { "Low power" }, .LowPower)
+                v.describe_switch(s.low_power)
                 v.button("spell", "Check spelling", .Spell)
                 v.button("theme", if s.light { "Dark mode" } else { "Light mode" }, .Theme)
                 v.row("font", ui.Box { gap: 6.0 }) { mut v =>
@@ -167,6 +170,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
             }
             v.row("toolbar", ui.Box { align: .Center }) { mut v =>
                 v.text("title", active.title, heading)
+                v.describe_heading()
                 v.space()
                 v.button("undo", "Undo", .Undo)
                 v.button("redo", "Redo", .Redo)
@@ -482,7 +486,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Cl
     }
     rewire(mut notes)
     if (std.sys.Env.var("TRACES_SYNTHETIC_BENCH") ?? "") == "1" {
-        measure(notes, std.sys.Clock.now() - started)
+        measure(move notes, move initial, std.sys.Clock.now() - started)
         return 0u8
     }
     notes[0].opened = true

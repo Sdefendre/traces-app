@@ -1,13 +1,18 @@
 namespace traces
 
 // Only the external benchmark harness opts in. Reports relative paths for synthetic parity checks.
-fn measure(notes: Vec<Note>, elapsed: u64) needs { std.sys.Clock, std.sys.Stdio } {
+fn measured_edges(notes: Vec<Note>) -> Vec<str> {
     let links: Vec<str> = []
     for item in notes {
         for dest in item.siblings { links.push("S:${item.path}>${notes[dest].path}") }
         for dest in item.bridges { links.push("B:${item.path}>${notes[dest].path}") }
         for dest in item.edges { links.push("${item.path}>${notes[dest].path}") }
     }
+    links
+}
+
+fn measure(move notes: Vec<Note>, move inventory_before: Vec<Stamp>, elapsed: u64) needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+    let links = measured_edges(notes)
     let queries: Vec<str> = ["CAFÉ", "tally-17.", "no-such-text", "synthetic", "[[draft0]]"]
     let outputs: Vec<Vec<str>> = []
     let started = std.sys.Clock.now()
@@ -22,7 +27,28 @@ fn measure(notes: Vec<Note>, elapsed: u64) needs { std.sys.Clock, std.sys.Stdio 
         }
     }
     let time = std.sys.Clock.now() - started
-    std.sys.Stdio.eprintln("INDEX $elapsed $time ${notes.len()}")
+    // Drop only cached state. No benchmark operation writes a note.
+    if notes.len() < 2 || notes.len() != inventory_before.len() { return }
+    let last = notes.len() - 1
+    let _ = notes.remove(last) catch { _ => return }
+    let _ = inventory_before.remove(last) catch { _ => return }
+    rewire(mut notes)
+    let root = notes[0].root.clone()
+    let state = State { notes: move notes, root: root.clone() }
+    let refresh_start = std.sys.Clock.now()
+    let after = scan_root(root) catch { _ => return }
+    let batch = difference(inventory_before, after)
+    apply_batch(mut state, move batch)
+    let restored: Vec<str> = []
+    for item in state.notes {
+        if matches(item, "restored-marker") { restored.push(item.path.clone()) }
+    }
+    let refresh = std.sys.Clock.now() - refresh_start
+    let refreshed = measured_edges(state.notes)
+    std.sys.Stdio.eprintln("RESTORE $refresh ${state.notes.len()}")
+    std.sys.Stdio.eprintln("RESTORED ${std.json.encode(restored)}")
+    std.sys.Stdio.eprintln("REBUILT ${std.json.encode(refreshed)}")
+    std.sys.Stdio.eprintln("INDEX $elapsed $time ${state.notes.len()}")
     std.sys.Stdio.eprintln("EDGES ${std.json.encode(links)}")
     std.sys.Stdio.eprintln("RESULTS ${std.json.encode(outputs)}")
 }

@@ -21,6 +21,20 @@ async function released() {
       for (const q of ['CAFÉ', 'tally-17.', 'no-such-text', 'synthetic', '[[draft0]]']) results.push(await index.search(q))
     }
     const search = process.hrtime.bigint() - before
+    const last = [...paths.values()].sort().at(-1)
+    index.change(last, false)
+    assert.equal((await index.graph()).nodes.length, graph.nodes.length - 1)
+    assert.deepEqual(await index.search('restored-marker'), [])
+    const refreshStart = process.hrtime.bigint()
+    index.change(last, true)
+    const refreshed = await index.graph()
+    const hits = await index.search('restored-marker')
+    const refresh = process.hrtime.bigint() - refreshStart
+    const restoredPaths = new Map(refreshed.nodes.map(n => [n.id, n.path]))
+    const rebuilt = refreshed.edges.map(e => ({'wiki-link':'','folder-sibling':'S:','cross-folder':'B:'}[e.type]) + restoredPaths.get(e.source) + '>' + restoredPaths.get(e.target))
+    console.error('RESTORE', Number(refresh), refreshed.nodes.length)
+    console.error('RESTORED',JSON.stringify(hits))
+    console.error('REBUILT',JSON.stringify(rebuilt))
     console.error('INDEX', Number(elapsed), Number(search), graph.nodes.length)
     console.error('EDGES', JSON.stringify(edges))
     console.error('RESULTS', JSON.stringify(results))
@@ -33,13 +47,14 @@ function compare(n) {
   const edges = []
   const files = []
   const file = i => 'Set' + Math.floor(i / 32) + '/Draft' + i + '.md'
+  const last = Array.from({length:n}, (_,i)=>file(i)).sort().at(-1)
   try {
     for (let i = 0; i < n; i++) {
       const target = (i + 1) % n
       // Duplicate, reciprocal, self and qualified aliases must not add graph edges.
       const extra = i === 0 ? '[[Draft1#Tasks|alias]] [[Draft0]] [[Set0/Draft1.md]]\n' :
         i === 1 ? '[[Draft0|back]]\n' : ''
-      const content = extra + '# Draft ' + i + '\n[[Draft' + target + ']]\n`[[Draft4]]`\n~~~\n[[Draft7]]\n~~~\n' +
+      const content = (file(i) === last ? 'restored-marker\n' : '') + extra + '# Draft ' + i + '\n[[Draft' + target + ']]\n`[[Draft4]]`\n~~~\n[[Draft7]]\n~~~\n' +
         (i % 7 ? '' : 'Café\n') + 'tally-' + i % 37 + '.\n' + 'Synthetic Markdown content. '.repeat(140)
       const dest = path.join(cwd, file(i))
       fs.mkdirSync(path.dirname(dest), {recursive: true})
@@ -81,12 +96,16 @@ function compare(n) {
         const actual = JSON.parse(read('RESULTS'))
         assert.equal(actual.length, 50)
         actual.forEach((hits, i) => assert.deepEqual(hits.sort(), expected[i % 5]))
-        if (round) samples[id].push([cold / 1e6, warm / 1e6])
+        const [refresh, restoredCount] = read('RESTORE').split(' ').map(Number)
+        assert.equal(restoredCount,n)
+        assert.deepEqual(JSON.parse(read('RESTORED')), [last])
+        assert.deepEqual(JSON.parse(read('REBUILT')).sort(), edges)
+        if (round) samples[id].push([cold / 1e6, warm / 1e6, refresh / 1e6])
       }
     }
     for (let id = 0; id < 2; id++) {
       const median = col => samples[id].map(r => r[col]).sort((a,b) => a-b)[3]
-      console.log('PARITY_OK', n, id ? 'Blood' : 'Electron', 'INDEX_MS', median(0), 'SEARCH_50_MS', median(1), JSON.stringify(samples[id]))
+      console.log('PARITY_OK', n, id ? 'Blood' : 'Electron', 'INDEX_MS', median(0), 'SEARCH_50_MS', median(1), 'RESTORE_MS', median(2), JSON.stringify(samples[id]))
     }
   } finally { fs.rmSync(home, {recursive: true, force: true}) }
 }

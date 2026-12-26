@@ -82,6 +82,27 @@ fn coordinates(s: State, i: u64, shape: u64) -> Point3 {
 
 fn position(s: State, i: u64) -> Vertex {
     let p = coordinates(s, i, s.shape)
+    // One anchored spring step from the stable layout. Both endpoints use
+    // the same initial coordinates so iteration order cannot move the camera.
+    if s.layout == .Galaxy && !s.low_power && s.notes[i].neighbors.len() > 0 {
+        let total = Point3 { x: 0.0, y: 0.0, z: 0.0 }
+        for j in s.notes[i].neighbors {
+            let q = coordinates(s, j, s.shape)
+            let dx = q.x - p.x
+            let dy = q.y - p.y
+            let dz = q.z - p.z
+            let distance = std.f32.sqrt(dx * dx + dy * dy + dz * dz)
+            if distance <= 0.0001 { continue }
+            let force = 0.18 * (distance - 0.2) / distance
+            total.x += force * dx
+            total.y += force * dy
+            total.z += force * dz
+        }
+        let count = s.notes[i].neighbors.len().to_f32()
+        p.x += total.x / count
+        p.y += total.y / count
+        p.z += total.z / count
+    }
     if s.layout == .Particle && !s.low_power && s.transition < 1.0 {
         let prev = coordinates(s, i, s.last_shape)
         let u = s.transition
@@ -138,4 +159,15 @@ test "particle transitions keep picking aligned with animated coordinates" {
         }
         assert s.transition == 1.0
     }
+}
+
+test "wiki attraction moves both endpoints and disables cleanly for power saving" {
+    let s = State { notes: [note("A","A.md","[[B]]"),note("B","B.md","")], low_power: true }
+    rewire(mut s.notes)
+    let a = position(s,0)
+    let b = position(s,1)
+    s.low_power = false
+    assert position(s,0).point.x != a.point.x && position(s,1).point.x != b.point.x
+    change_body(mut s,"")
+    assert position(s,0).point.x == a.point.x && position(s,1).point.x == b.point.x
 }
