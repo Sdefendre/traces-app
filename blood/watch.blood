@@ -89,7 +89,7 @@ fn apply_batch(mut s: State, move batch: Batch) needs { std.sys.Fs } {
                 let current = std.sys.Fs.read_text(item.path) catch { _ => continue }
                 if current == item.body {
                     item.opened = s.notes[i].opened
-                    s.notes[i] = move item
+                    s.notes[i] = item.clone()
                 }
             }
             break
@@ -140,4 +140,23 @@ fn desktop(mut s: State, initial: Vec<Stamp>) needs { std.sys.Fs, ui.WindowHost,
     }
     std.sync.Channel.release(move request)
     std.sync.Channel.release(move results)
+}
+
+test "reconcile external changes without dropping drafts" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("A.md", "hello")?
+        let before = scan()?
+        let s = State { notes: load_notes()? }
+        std.sys.write_text("B.md", "CAFÉ")?
+        let after = scan()?
+        apply_batch(mut s, difference(before, after))
+        assert s.notes.len() == 2 && matches(s.notes[1], "café")
+        update(mut s, .Edit { line: 0, value: "unsaved" })
+        std.sys.Fs.remove("A.md")?
+        std.sys.Fs.remove("B.md")?
+        apply_batch(mut s, difference(after, scan()?))
+        assert s.notes.len() == 1 && s.notes[0].body == "unsaved"
+        update(mut s, .Save)
+        assert s.error != "" && s.notes[0].dirty
+    }
 }
