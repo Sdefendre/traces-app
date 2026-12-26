@@ -28,27 +28,10 @@ fn stem(name: [u8]) -> str {
 }
 
 fn load_notes() -> Vec<Note> needs { std.sys.Fs } fails { std.sys.IoError } {
-    let notes: Vec<Note> = []
-    walk(mut notes, ".")?
-    notes.sort_by(|a: Note, b: Note| -> std.Ordering { std.text.cmp(a.path, b.path) })
-    notes
-}
-
-fn walk(mut notes: Vec<Note>, dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let entries = std.sys.Fs.list(dir)?
-    for entry in entries {
-        if entry.hidden || entry.name.starts_with(".") || entry.name == "Google-Drive" || entry.name == "node_modules" { continue }
-        let path = if dir == "." { entry.name.clone() } else { "$dir/${entry.name}" }
-        if entry.kind is .Dir {
-            walk(mut notes, path)?
-        } else if entry.kind is .File {
-            let title = stem(entry.name)
-            if title != "" {
-                let body = std.sys.Fs.read_text(path) catch { _ => continue }
-                notes.push(note(title, path, body))
-            }
-        }
-    }
+    let files = scan()?
+    let empty: Vec<Stamp> = []
+    let batch = difference(empty, files)
+    move batch.changed
 }
 
 fn fresh(notes: Vec<Note>) -> Note {

@@ -72,11 +72,7 @@ fn wiki(data: [u8]) -> Vec<str> {
     targets
 }
 
-fn normalized(text: [u8]) -> str {
-    let bytes = std.bytes.Bytes.with_capacity(text.len())
-    for i in 0..text.len() { bytes.push_byte(fold(text[i])) }
-    std.text.from_utf8_lossy(bytes.view_of())
-}
+fn normalized(text: str) -> str { std.text.lower(text) }
 
 // Qualified links resolve by path. Bare names are valid only when unique.
 fn resolve(notes: Vec<Note>, raw: str) -> Option<u64> {

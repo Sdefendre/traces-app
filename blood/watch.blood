@@ -1,0 +1,143 @@
+namespace traces
+
+@derive(Copy, Eq) enum Window { Main }
+struct Stamp { path: str, stat: std.sys.Stat }
+struct Batch { changed: Vec<Note>, missing: Vec<str> }
+
+fn inventory(mut files: Vec<Stamp>, dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let entries = std.sys.Fs.list(dir)?
+    for entry in entries {
+        if entry.hidden || entry.name.starts_with(".") || entry.name == "Google-Drive" || entry.name == "node_modules" { continue }
+        let path = if dir == "." { entry.name.clone() } else { "$dir/${entry.name}" }
+        if entry.kind is .Dir {
+            inventory(mut files, path)?
+        } else if entry.kind is .File && stem(entry.name) != "" {
+            let stat = std.sys.Fs.stat(path)?
+            files.push(Stamp { path: move path, stat })
+        }
+    }
+}
+
+fn scan() -> Vec<Stamp> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let files: Vec<Stamp> = []
+    inventory(mut files, ".")?
+    files.sort_by(|a: Stamp, b: Stamp| -> std.Ordering { std.text.cmp(a.path, b.path) })
+    files
+}
+
+fn basename(path: str) -> str {
+    let slash = path.rfind("/") catch { _ => return stem(path) }
+    let data: [u8] = path
+    stem(data[slash + 1..])
+}
+
+// Merge two sorted inventories. Only read files whose metadata changed.
+fn difference(before: Vec<Stamp>, after: Vec<Stamp>) -> Batch needs { std.sys.Fs } {
+    let changed: Vec<Note> = []
+    let missing: Vec<str> = []
+    let i: u64 = 0
+    for file in after {
+        while i < before.len() && before[i].path < file.path {
+            missing.push(before[i].path.clone())
+            i += 1
+        }
+        if i < before.len() && before[i].path == file.path {
+            i += 1
+            if before[i - 1].stat == file.stat { continue }
+        }
+        let body = std.sys.Fs.read_text(file.path) catch { _ => continue }
+        changed.push(note(basename(file.path), file.path, body))
+    }
+    while i < before.len() {
+        missing.push(before[i].path.clone())
+        i += 1
+    }
+    Batch { changed: move changed, missing: move missing }
+}
+
+fn watch_files(request: std.sync.Channel<bool>, results: std.sync.Channel<Batch>, initial: Vec<Stamp>) needs { std.sys.Fs, std.tasks.Tasks } {
+    let before = initial.clone()
+    loop {
+        let poll = request.recv() ?? false
+        if !poll { break }
+        let after = scan() catch { _ => continue }
+        let changes = difference(before, after)
+        if changes.changed.len() > 0 || changes.missing.len() > 0 {
+            if results.try_send(move changes) is .Err(_) { continue }
+        }
+        before = move after
+    }
+}
+
+fn apply_batch(mut s: State, move batch: Batch) needs { std.sys.Fs } {
+    let old = s.notes[s.current].path.clone()
+    for path in batch.missing {
+        if std.sys.Fs.exists(path) ?? true { continue }
+        for i in 0..s.notes.len() {
+            if s.notes[i].path == path && !s.notes[i].dirty && s.notes[i].persisted {
+                let _ = s.notes.remove(i) catch { _ => continue }
+                break
+            }
+        }
+    }
+    for item in move batch.changed {
+        let found = false
+        for i in 0..s.notes.len() {
+            if s.notes[i].path != item.path { continue }
+            found = true
+            if !s.notes[i].dirty && item.body != s.notes[i].body {
+                let current = std.sys.Fs.read_text(item.path) catch { _ => continue }
+                if current == item.body {
+                    item.opened = s.notes[i].opened
+                    s.notes[i] = move item
+                }
+            }
+            break
+        }
+        if !found { s.notes.push(move item) }
+    }
+    if s.notes.len() == 0 { update(mut s, .New) }
+    s.current = 0
+    for i in 0..s.notes.len() {
+        if s.notes[i].path == old { s.current = i }
+    }
+    s.notes[s.current].opened = true
+    rewire(mut s.notes)
+}
+
+fn desktop(mut s: State, initial: Vec<Stamp>) needs { std.sys.Fs, ui.WindowHost, std.tasks.Tasks } {
+    let request = std.sync.Channel.new<bool>(1)
+    let results = std.sync.Channel.new<Batch>(1)
+    let runner = ui.app.Runner.open<Window, Msg>()
+    defer runner.close()
+    scope {
+        let worker = fork { watch_files(request, results, initial) }
+        while runner.next(
+            mut s,
+            { _state, mut sh =>
+                sh.window(.Main, "Traces Blood", 1120.0, 740.0)
+                sh.every("refresh", std.time.millis(1200), .Poll)
+                sh.on_quit(.Quit)
+            },
+            { _win, state, mut v => draw(state, mut v) },
+            { mut state, move msg, mut cmds =>
+                if msg is .Poll {
+                    if results.try_recv() is .Ok(batch) { apply_batch(mut state, move batch) }
+                    let _ = request.try_send(true)
+                } else if msg is .Quit {
+                    state.error = ""
+                    update(mut state, .Flush(state.revision))
+                    if state.error == "" { cmds.quit() }
+                } else {
+                    let previous = state.revision
+                    update(mut state, move msg)
+                    if previous != state.revision { cmds.after(std.time.millis(600), .Flush(state.revision)) }
+                }
+            }
+        ) {}
+        request.close()
+        std.tasks.Task.join_ok(move worker)
+    }
+    std.sync.Channel.release(move request)
+    std.sync.Channel.release(move results)
+}
