@@ -24,6 +24,7 @@ fn find_note(mut s: State, backward: bool) {
         if pos == n { pos = std.bytes.find(text, 0, n, needle) }
     }
     if pos == n { s.error = "No matches."; return }
+    s.notes[id].browsing = false
     s.notes[id].cursor = Caret { anchor: pos, head: pos + needle.len() }
 }
 

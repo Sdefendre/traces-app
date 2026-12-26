@@ -1,7 +1,7 @@
 # Traces Blood comparison
 
 This is an Apple Silicon prototype on the rewrite branch. Blood owns the desktop UI, vault, and application state. A small Objective-C
-and JavaScript bridge hosts WebKit for WebMCP and OpenAI or Grok voice. Swift and Node are used only by external comparison harnesses. The production app
+and JavaScript bridge hosts WebKit for WebMCP and OpenAI or Grok voice. A separate Objective-C host handles ChatGPT authentication. Swift and Node are used only by external comparison harnesses. The production app
 and installer are unchanged.
 
 ## Try it with disposable notes
@@ -33,8 +33,18 @@ Save compares the last saved text with the file on disk and refuses conflicts.
 There is no atomic protection against simultaneous writers or path substitution.
 For optional persistence, point TRACES_BLOOD_PROFILE at a separate empty
 scratch directory. On normal quit the app stores the last relative path,
-theme, font size, panel widths, graph controls, Files visibility and model in traces-blood.json. Omit
-the variable to run without settings files.
+open tabs, vault root, theme, font size, panel widths, graph controls,
+startup view, Files visibility, provider and model in traces-blood.json.
+Omit the variable to run without settings files. Tools are disabled on restart.
+
+To enable crash recovery, set TRACES_BLOOD_RECOVERY=1 with a separate
+private profile directory per vault and app instance. This writes plaintext
+drafts to the profile after edits. The journal is keyed by the vault directory's
+device and inode. Restart opens unsaved text in new tabs without modifying
+the original files. Saving clears the corresponding draft on the next
+checkpoint. Recovery depends on a successful checkpoint and does not
+guarantee durability after power loss. Use synthetic data only.
+
 Chat defaults to local Ollama. Clicking the provider cycles through OpenAI,
 Anthropic, Google, xAI, Codex CLI, Claude CLI, Grok CLI and Ollama, clearing the draft and conversation
 on each switch. Only Send initiates a request. Remote chat requires an
@@ -98,6 +108,11 @@ OpenAI uses WebRTC with TRACES_BLOOD_OPENAI_KEY. Grok uses a 24 kHz PCM
 WebSocket stream with TRACES_BLOOD_XAI_KEY. The host exchanges SDP with
 OpenAI or requests a short-lived Grok session token. The page receives no
 long-lived API key. Calls can incur charges.
+Choose a voice before starting. To let the voice provider request note
+operations, select Allow note requests for review. The main window shows
+the proposed operation. Run locally performs it, including any write.
+Send result shares the displayed output with the voice provider. Discard
+does not undo local changes. Closing the panel cancels outstanding review.
 Stop voice or close the panel to end capture. The automated tests use
 synthetic browser APIs and a WebKit message round trip without capturing
 audio or starting a paid session.
@@ -161,8 +176,13 @@ window. A full replacement decision requires equivalent functionality.
 
 - The editor uses one multiline surface. It supports selection, cut/copy/paste,
   grapheme navigation, undo/redo, soft wraps, link completion and block preview.
-  Preview recognizes aliases, code spans, bold and simple emphasis. This is a
-  Markdown subset. Nested delimiters, precise font metrics, autoscroll, spell checking and accessibility still need work.
+  Command-F opens literal, case-sensitive find and replace. Command-G and
+  Shift-Command-G move through matches while the document has focus. The
+  editor displays logical line numbers and follows the caret in wrapped rows.
+  Preview supports headings through level four, quotes, lists, aliases, code
+  spans, bold and simple emphasis. Missing links create sibling notes.
+  Nested formatting, syntax highlighting, regex search, precise font metrics,
+  smooth scrolling, spell checking and accessibility remain incomplete.
 - Files has a collapsible tree for folders containing notes. Search exposes
   matching descendants. Saving a changed heading can rename the note after
   1.5 seconds. A collision leaves the existing paths intact.
@@ -170,7 +190,7 @@ window. A full replacement decision requires equivalent functionality.
   setting that suspends rotation and hides folder edges. Particle surfaces interpolate in 3D. Rendering and some settings differ from Electron.
 - Live sign-in, live API tool verification, live voice verification,
   end-to-end WebMCP agent verification,
-  crash recovery, live CLI/provider validation and production distribution remain open.
+  physical crash testing, live CLI/provider validation and production distribution remain open.
 
 The historical runs below predate the packaged app and multiline editor. They are
 historical measurements and cannot establish performance of the new build.

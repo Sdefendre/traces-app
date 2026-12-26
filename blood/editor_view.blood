@@ -1,9 +1,15 @@
 namespace traces
 
-fn document_event(move e: ui.InputEvent, text: str, rows: Vec<Fragment>, cell: f32, height: f32, dragging: bool) -> ui.Reply<Msg> {
+fn document_event(move e: ui.InputEvent, text: str, rows: Vec<Fragment>, cell: f32, height: f32, dragging: bool, top: u64, last: u64, gutter: f32) -> ui.Reply<Msg> {
     match e.kind {
-        .Down { button: _, clicks: _ } => .Send(.Place(locate(text, rows, cell, height, e.x, e.y), e.mods.shift))
-        .Move => if dragging { .Send(.Extend(locate(text, rows, cell, height, e.x, e.y))) } else { .Pass }
+        .Down { button: _, clicks: _ } => .Send(.Place(locate(text, rows, cell, height, e.x - gutter, e.y), e.mods.shift))
+        .Wheel { dx: _, dy, precise } => {
+            let step = if precise { 1u64 } else { 3u64 }
+            if dy == 0.0 { return .Pass }
+            if dy < 0.0 { return .Send(.ScrollNote(if top > step { top - step } else { 0u64 })) }
+            .Send(.ScrollNote(if top + step < last { top + step } else { last }))
+        }
+        .Move => if dragging { .Send(.Extend(locate(text, rows, cell, height, e.x - gutter, e.y))) } else { .Pass }
         .Up { button: _ } => .Send(.StopSelection)
         .Cancel => .Send(.StopSelection)
         .Blur => .Send(.Compose { text: "" })
@@ -32,25 +38,52 @@ fn document_event(move e: ui.InputEvent, text: str, rows: Vec<Fragment>, cell: f
     }
 }
 
-fn document_view(item: Note, composition: str, size: f32, light: bool, available: f32, dragging: bool, mut v: ui.View<Msg>) {
+fn visible_start(rows: Vec<Fragment>, cursor: u64, first: u64, capacity: u64, browsing: bool) -> u64 {
+    if rows.len() <= capacity { return 0 }
+    let last = rows.len() - capacity
+    let top = if first < last { first } else { last }
+    if browsing { return top }
+    let at: u64 = 0
+    while at + 1 < rows.len() && rows[at + 1].start <= cursor { at += 1 }
+    if at < top { return at }
+    if at >= top + capacity { return at + 1 - capacity }
+    top
+}
+
+fn document_view(item: Note, composition: str, size: f32, light: bool, available: f32, dragging: bool, finding: bool, mut v: ui.View<Msg>) {
     let t = if light { ui.Theme.light() } else { ui.Theme.dark() }
     let font = ui.Font.sized(size, ui.FACE_MONO)
     let cell = v.measure_text("M", font)
     if cell <= 0.0 { cell = size * 0.6 }
-    let rows = fragments(item.body, cell, available)
+    let gutter = cell * 5.0
+    let all = fragments(item.body, cell, available - gutter)
+    let room = v.height() - 182.0 - (if finding { 92.0 } else { 0.0 }) - (if link_fragment(item) is .Some(_) { 160.0 } else { 0.0 })
+    let capacity: u64 = 1
+    while capacity < all.len() && (capacity + 1).to_f32() * (size + 8.0) <= room { capacity += 1 }
+    let last = all.len() - capacity
+    let top = visible_start(all, item.cursor.head, item.first_row, capacity, item.browsing)
+    let rows: Vec<Fragment> = []
+    let line_number: u64 = 1
+    for j in 0..top { if !all[j].continues { line_number += 1 } }
+    for j in top..(top + capacity) { rows.push(all[j]) }
+    let number_style = v.style(ui.Style { font, color: .Some(t.muted) })
     let ordinary = v.style(ui.Style { font })
     let highlight = v.style(ui.Style { font, bg: .Some(t.accent), color: .Some(t.bg) })
     let cursor = v.style(ui.Style { bg: .Some(t.accent) })
     let (a, b) = selection(item.cursor)
-    v.scroll("pages", ui.Box { h: .Fill }) { mut v =>
+    v.col("pages", ui.Box { h: .Fill }) { mut v =>
         v.col("document", ui.Box { w: .Fill }) { mut v =>
+            let number = line_number
             for i in 0..rows.len() {
+                let label = if top + i > 0 && all[top + i - 1].continues { "" } else { "$number" }
+                if !rows[i].continues { number += 1 }
                 let offset = rows[i].start
                 let end = rows[i].end
                 let line = slice_text(item.body, offset, end)
                 let left = if a <= offset { 0u64 } else if a >= end { line.len() } else { a - offset }
                 let right = if b <= offset { 0u64 } else if b >= end { line.len() } else { b - offset }
                 v.row("row$i", ui.Box { w: .Fill, h: .Fixed(size + 8.0), align: .Center, gap: 0.0 }) { mut v =>
+                    v.text_box("line", label, .Fixed(gutter), .Fixed(size + 8.0), number_style)
                     if left > 0 { v.text("before", slice_text(line, 0, left), ordinary) }
                     if left < right { v.text("selection", slice_text(line, left, right), highlight) }
                     if a == b && a >= offset && (a < end || (a == end && !rows[i].continues)) {
@@ -62,7 +95,7 @@ fn document_view(item: Note, composition: str, size: f32, light: bool, available
                 }
             }
         }
-        v.on_input(|move e| document_event(move e, item.body, rows, cell, size + 8.0, dragging))
+        v.on_input(|move e| document_event(move e, item.body, rows, cell, size + 8.0, dragging, top, last, gutter))
     }
 }
 
@@ -96,4 +129,13 @@ test "document hit testing and cross-line selection" {
         update(mut s, .Write { value: "new" })
         assert s.notes[0].body == "new"
     }
+}
+
+test "wrapped boundaries and search selections follow the caret unless browsing" {
+    let rows = fragments("abcdef\nxy\nend", 10.0, 30.0)
+    assert visible_start(rows, 3, 0, 1, false) == 1
+    assert visible_start(rows, 13, 0, 2, false) == 2
+    assert visible_start(rows, 13, 0, 2, true) == 0
+    assert visible_start(rows, 1, 2, 2, false) == 0
+    assert visible_start(rows, 1, 9, 2, true) == 2
 }
