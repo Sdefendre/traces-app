@@ -12,6 +12,10 @@ fn document_event(move e: ui.InputEvent, text: str, rows: Vec<Fragment>, cell: f
         .Key { key, repeat: _ } => {
             if key is .Char { ch } {
                 if !e.mods.cmd { return .Pass }
+                if ch == 'f' { return .Send(.ToggleFind) }
+                if ch == 'g' { return .Send(.Find(e.mods.shift)) }
+                if ch == 's' { return .Send(.Save) }
+                if ch == 'n' { return .Send(.New) }
                 if ch == 'a' { return .Send(.SelectAll) }
                 if ch == 'z' { return .Send(if e.mods.shift { Msg.Redo } else { Msg.Undo }) }
                 if ch == 'v' { return .Send(.Paste) }

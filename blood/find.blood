@@ -1,0 +1,87 @@
+namespace traces
+
+// Search literal UTF-8 bytes. Only complete matches become caret endpoints.
+fn find_note(mut s: State, backward: bool) {
+    let id = s.current
+    let (a, b) = selection(s.notes[id].cursor)
+    let needle = s.needle
+    if needle == "" { return }
+    let text = s.notes[id].body
+    let n = text.len()
+    let pos = n
+    if backward {
+        let at: u64 = 0
+        let earlier = false
+        while at < n {
+            let hit = std.bytes.find(text, at, n, needle)
+            if hit == n { break }
+            if hit + needle.len() <= a { earlier = true } else if earlier { break }
+            pos = hit
+            at = hit + needle.len()
+        }
+    } else {
+        pos = std.bytes.find(text, b, n, needle)
+        if pos == n { pos = std.bytes.find(text, 0, n, needle) }
+    }
+    if pos == n { s.error = "No matches."; return }
+    s.notes[id].cursor = Caret { anchor: pos, head: pos + needle.len() }
+}
+
+fn replace_matches(mut s: State, all: bool) {
+    let id = s.current
+    if s.needle == "" { return }
+    if !all {
+        let (a, b) = selection(s.notes[id].cursor)
+        if slice_text(s.notes[id].body, a, b) == s.needle {
+            let replacement = s.replacement.clone()
+            replace_range(mut s, replacement)
+        }
+        find_note(mut s, false)
+        return
+    }
+    let text = s.notes[id].body
+    let n = text.len()
+    let at: u64 = 0
+    let result = ""
+    while at < n {
+        let hit = std.bytes.find(text, at, n, s.needle)
+        if hit == n { break }
+        result.push(slice_text(text, at, hit))
+        result.push(s.replacement)
+        at = hit + s.needle.len()
+    }
+    if at == 0 { s.error = "No matches."; return }
+    result.push(slice_text(text, at, n))
+    change_body(mut s, result)
+}
+
+fn find_bar(s: State, mut v: ui.View<Msg>) {
+    v.row("find-row", ui.Box { gap: 4.0 }) { mut v =>
+        v.field("needle", "Find", s.needle, ui.FieldSpec {}, |move val| .Needle { value: move val })
+        v.button("prev", "Previous", .Find(true))
+        v.button("next", "Next", .Find(false))
+        v.button("done", "Done", .ToggleFind)
+    }
+    v.row("replace-row", ui.Box { gap: 4.0 }) { mut v =>
+        v.field("replacement", "Replace with", s.replacement, ui.FieldSpec {}, |move val| .Replacement { value: move val })
+        v.button("one", "Replace", .Replace(false))
+        v.button("all", "Replace all", .Replace(true))
+    }
+}
+
+test "literal find wraps and replacement is one undoable edit with fresh edges" {
+    provide { std.sys.MemFs } {
+        let s = State { notes: [note("A", "A.md", "é. é."), note("B", "B.md", "")], needle: "é.", replacement: "[[B]]" }
+        update(mut s, .Find(true))
+        assert s.notes[0].cursor.anchor == 4
+        update(mut s, .Find(false))
+        assert s.notes[0].cursor.head == 3
+        update(mut s, .Replace(true))
+        assert s.notes[0].body == "[[B]] [[B]]" && s.notes[0].edges.len() > 0
+        update(mut s, .Undo)
+        assert s.notes[0].body == "é. é." && s.notes[0].edges.len() == 0
+        s.needle = ""
+        update(mut s, .Replace(true))
+        assert s.notes[0].body == "é. é."
+    }
+}
