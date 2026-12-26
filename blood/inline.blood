@@ -4,7 +4,9 @@ namespace traces
 enum Kind { Plain, Code, Link, Bold, Emphasis }
 struct Span { kind: Kind, text: str, target: str = "" }
 
-fn spans(data: [u8]) -> Vec<Span> {
+fn spans(data: [u8]) -> Vec<Span> { inline_parts(data, 0) }
+
+fn inline_parts(data: [u8], depth: u64) -> Vec<Span> {
     let result: Vec<Span> = []
     let cursor: u64 = 0
     let start: u64 = 0
@@ -31,17 +33,30 @@ fn spans(data: [u8]) -> Vec<Span> {
         } else { cursor += 1; continue }
         let body = cursor + count
         let end = std.bytes.find(data, body, n, pair)
+        if kind == .Bold && end + 2 < n && data[end+2] == 42 && std.bytes.find_byte(data, body, end, 42) < end {
+            end += 1
+        }
         if end == n || body == end { cursor += count; continue }
         let target = ""
         let label = std.text.from_utf8_lossy(data[body..end])
         if kind == .Link {
             let pipe = std.bytes.find_byte(data, body, end, 124)
             target = std.text.from_utf8_lossy(data[body..pipe]).trim()
-            if target == "" || pipe + 1 == end { cursor += count; continue }
-            if pipe < end { label = std.text.from_utf8_lossy(data[pipe+1..end]) }
+            if target == "" { cursor += count; continue }
+            label = target.clone()
+            if pipe < end {
+                let alias = std.text.from_utf8_lossy(data[pipe+1..end]).trim()
+                if alias != "" { label = alias.clone() }
+            }
         }
         if start < cursor { result.push(Span { kind: .Plain, text: std.text.from_utf8_lossy(data[start..cursor]) }) }
-        result.push(Span { kind, target: move target, text: move label })
+        if depth < 2 && (kind == .Bold || kind == .Emphasis) {
+            let inner = inline_parts(data[body..end], depth + 1)
+            for part in move inner {
+                if part.kind == .Plain { part.kind = kind }
+                result.push(move part)
+            }
+        } else { result.push(Span { kind, target: move target, text: move label }) }
         cursor = end + count
         start = cursor
     }
@@ -73,4 +88,12 @@ test "inline aliases preserve targets, code is inert and unmatched delimiters re
     assert parts[0].kind == .Bold && parts[2].kind == .Code
     assert parts[4].target == "A#B" && parts[4].text == "Café"
     assert parts[6].kind == .Emphasis && parts[7].text == " [[open"
+}
+
+test "emphasized links retain their destinations and blank aliases use the note name" {
+    let parts = spans("**see [[ A | Title ]] and *more*** [[ B | ]]")
+    assert parts[0].kind == .Bold
+    assert parts[1].kind == .Link && parts[1].target == "A" && parts[1].text == "Title"
+    assert parts[3].kind == .Emphasis && parts[3].text == "more"
+    assert parts[parts.len() - 1].text == "B"
 }

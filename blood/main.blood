@@ -168,8 +168,8 @@ fn draw(s: State, mut v: ui.View<Msg>) {
             }
             v.text("in", "Backlinks", heading)
             for j in 0..s.notes.len() {
-                for dest in s.notes[j].edges {
-                    if dest == s.current { v.button("back$j", s.notes[j].title, .Open(j)); break }
+                for dest in s.notes[j].targets {
+                    if j != s.current && dest == Option.Some(s.current) { v.button("back$j", s.notes[j].title, .Open(j)); break }
                 }
             }
             }

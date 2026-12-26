@@ -62,19 +62,47 @@ fn graph_input(move e: ui.InputEvent) -> ui.Reply<Msg> {
 }
 
 fn refresh_edges(mut notes: Vec<Note>, id: u64) {
-    if notes[id].links.len() == 0 { notes[id].edges = []; notes[id].targets = []; return }
+    if notes[id].targets.len() == 0 && notes[id].links.len() == 0 { return }
+    let affected = notes[id].targets.clone()
+    let updated = Set.new<u64>()
     let table = lookup(notes)
     wire_note(mut notes, id, table)
+    // A reciprocal pair belongs to the earlier note. Removing that link
+    // transfers the visible edge to the later note, preserving its backlink.
+    for dest in affected {
+        if dest is .Some(j) {
+            if j <= id || updated.contains(j) { continue }
+            let _ = updated.insert(j)
+            wire_note(mut notes, j, table)
+        }
+    }
+    let current = notes[id].targets.clone()
+    for dest in current {
+        if dest is .Some(j) {
+            if j <= id || updated.contains(j) { continue }
+            let _ = updated.insert(j)
+            wire_note(mut notes, j, table)
+        }
+    }
 }
 
 fn wire_note(mut notes: Vec<Note>, id: u64, table: Lookup) {
     let edges: Vec<u64> = []
+    let seen = Set.new<u64>()
     let targets: Vec<Option<u64>> = []
     for link in notes[id].links {
         let dest = find_link(table, link)
         targets.push(dest)
         if dest is .Some(j) {
-            if j != id { edges.push(j) }
+            if j == id || seen.contains(j) { continue }
+            let _ = seen.insert(j)
+            let reciprocal = false
+            if j < id {
+                for back in notes[j].targets {
+                    if back == Option.Some(id) { reciprocal = true; break }
+                }
+            }
+            if !reciprocal { edges.push(j) }
         }
     }
     notes[id].targets = move targets
@@ -85,4 +113,15 @@ fn rewire(mut notes: Vec<Note>) {
     let table = lookup(notes)
     for i in 0..notes.len() { wire_note(mut notes, i, table) }
     relations(mut notes)
+}
+
+test "graph collapses reciprocal links but keeps directional targets after typing" {
+    let s = State { notes: [note("A", "A.md", "[[B]] [[B|alias]] [[A]]"), note("B", "B.md", "[[A]]")] }
+    rewire(mut s.notes)
+    assert s.notes[0].edges.len() == 1 && s.notes[1].edges.len() == 0
+    assert s.notes[0].targets.len() == 3 && s.notes[1].targets[0] == Option.Some(0u64)
+    change_body(mut s, "")
+    assert s.notes[0].edges.len() == 0 && s.notes[1].edges.len() == 1
+    change_body(mut s, "[[B]]")
+    assert s.notes[0].edges.len() == 1 && s.notes[1].edges.len() == 0
 }
