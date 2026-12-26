@@ -1,11 +1,11 @@
 namespace traces
 
-struct Delivery { tools: bool = false, home: str = "", binary: str = "", directory: str = "", key: str, provider: str, request: ChatRequest }
+struct Delivery { instructions: str = "", port: str = "11434", tools: bool = false, home: str = "", binary: str = "", directory: str = "", key: str, provider: str, request: ChatRequest }
 
 @derive(std.Json)
 struct Choices { choices: Vec<ChatResponse> }
 @derive(std.Json)
-struct ClaudeRequest { model: str, messages: Vec<Turn>, max_tokens: u64 = 2048 }
+struct ClaudeRequest { system: str = "", model: str, messages: Vec<Turn>, max_tokens: u64 = 2048 }
 @derive(std.Json)
 struct Part { text: str }
 @derive(std.Json)
@@ -14,6 +14,10 @@ struct Blocks { content: Vec<Part> }
 struct Content { role: str, parts: Vec<Part> }
 @derive(std.Json)
 struct GeminiRequest { contents: Vec<Content> }
+@derive(std.Json)
+struct Instruction { parts: Vec<Part> }
+@derive(std.Json)
+struct GuidedGemini { systemInstruction: Instruction, contents: Vec<Content> }
 @derive(std.Json)
 struct Candidate { content: Content }
 @derive(std.Json)
@@ -26,16 +30,19 @@ fn provider_name(i: u64) -> str {
 
 fn payload(job: Delivery) -> str {
     if job.provider == "ChatGPT" {
-        return std.json.encode(PlanRequest { model: job.request.model.clone(), input: job.request.messages.clone() })
+        return std.json.encode(PlanRequest { instructions: if job.instructions == "" { "You are Traces, a Markdown note assistant." } else { job.instructions.clone() }, model: job.request.model.clone(), input: job.request.messages.clone() })
     }
     if job.provider == "Anthropic" {
-        return std.json.encode(ClaudeRequest { model: job.request.model.clone(), messages: job.request.messages.clone() })
+        return std.json.encode(ClaudeRequest { system: job.instructions.clone(), model: job.request.model.clone(), messages: job.request.messages.clone() })
     }
     if job.provider == "Google" {
         let contents: Vec<Content> = []
         for turn in job.request.messages {
             let role = if turn.role == "assistant" { "model" } else { "user" }
             contents.push(Content { role: role.clone(), parts: [Part { text: turn.content.clone() }] })
+        }
+        if job.instructions != "" {
+            return std.json.encode(GuidedGemini { systemInstruction: Instruction { parts: [Part { text: job.instructions.clone() }] }, contents: move contents })
         }
         return std.json.encode(GeminiRequest { contents: move contents })
     }

@@ -1,0 +1,78 @@
+namespace traces
+
+@derive(std.Json)
+struct SavedModel { provider: u64, name: str }
+
+fn favorite(chat: Chat) -> Option<u64> {
+    for i in 0..chat.models.len() {
+        if chat.models[i].provider == chat.provider && chat.models[i].name == chat.model { return .Some(i) }
+    }
+    .None
+}
+
+fn toggle_model(mut chat: Chat) {
+    if chat.busy || chat.model.trim() == "" { return }
+    if favorite(chat) is .Some(i) {
+        let _ = chat.models.remove(i) catch { _ => return }
+    } else { chat.models.push(SavedModel { provider: chat.provider, name: chat.model.clone() }) }
+}
+
+fn model_options(chat: Chat, mut v: ui.View<Msg>) {
+    v.field("instructions", "System prompt", chat.instructions, ui.FieldSpec {}, |move value| .Instructions { value: move value })
+    if chat.provider == 0 {
+        v.field("port", "Ollama port", chat.port, ui.FieldSpec {}, |move value| .Port { value: move value })
+    }
+    v.button("favorite", if favorite(chat) is .Some(_) { "Remove model" } else { "Save model" }, .Favorite)
+    for i in 0..chat.models.len() {
+        let entry = chat.models[i]
+        if entry.provider == chat.provider {
+            v.button("model$i", entry.name, .Model { value: entry.name.clone() })
+        }
+    }
+}
+
+fn valid_port(value: [u8]) -> bool {
+    if value.len() == 0 || value.len() > 5 { return false }
+    let number: u64 = 0
+    for byte in value {
+        if byte < 48 || byte > 57 { return false }
+        number = number * 10 + byte.to_u64() - 48
+    }
+    number > 0 && number <= 65535
+}
+
+fn request_turns(provider: str, instructions: str, turns: Vec<Turn>) -> Vec<Turn> {
+    if instructions.trim() == "" || provider == "ChatGPT" || provider == "Anthropic" || provider == "Google" { return turns.clone() }
+    let out: Vec<Turn> = [Turn { role: "system", content: instructions.clone() }]
+    for turn in turns { out.push(turn.clone()) }
+    out
+}
+
+test "provider instructions stay out of chat history and use provider schemas" {
+    let turns: Vec<Turn> = [Turn { role: "user", content: "hello" }]
+    for i in 0..9 {
+        let name = provider_name(i)
+        let messages = request_turns(name, "concise", turns)
+        let job = Delivery { provider: name.clone(), key: "", instructions: "concise", request: ChatRequest { model: "test", messages: move messages } }
+        assert payload(job).contains("concise")
+        assert turns.len() == 1 && turns[0].content == "hello"
+    }
+    assert valid_port("11434") && !valid_port("0") && !valid_port("65536") && !valid_port("80@host")
+}
+
+test "model choices are per provider and instructions stay out of the profile" {
+    provide { std.sys.MemFs } {
+        let s = State { notes: [note("A","A.md","")] }
+        s.chat.instructions = "private instruction"
+        toggle_model(mut s.chat)
+        let data = preferences(s)
+        assert !data.contains("private instruction")
+        update(mut s, .Provider)
+        assert s.chat.instructions == "" && favorite(s.chat) is .None
+        let t = State { notes: s.notes.clone() }
+        assert restore(mut t, data)
+        assert favorite(t.chat) is .Some(_)
+        toggle_model(mut t.chat)
+        assert t.chat.models.len() == 0
+    }
+}

@@ -8,6 +8,10 @@ struct ChatRequest { model: str, messages: Vec<Turn>, stream: bool = false }
 struct ChatResponse { message: Turn }
 
 struct Chat {
+    models: Vec<SavedModel> = []
+    options: bool = false
+    instructions: str = ""
+    port: str = "11434"
     account: i32 = 0
     tools: bool = false
     original: Option<str> = .None
@@ -25,6 +29,8 @@ fn chat_panel(chat: Chat, light: bool, mut v: ui.View<Msg>) {
     let accent = v.style(ui.Style { color: .Some(t.accent) })
     let body = v.style(ui.Style { color: .Some(t.muted) })
     v.button("provider", provider_name(chat.provider), .Provider)
+    v.button("options", if chat.options { "Done" } else { "Model settings" }, .Options)
+    if chat.options { model_options(chat, mut v) }
     if chat.provider > 0 && chat.provider < 5 { v.button("key", "API key", .ApiKey) }
     if chat.provider == 8 {
         let label = if chat.account == 2 { "Sign out" } else if chat.account == 1 { "Cancel sign-in" } else { "Sign in with ChatGPT" }
@@ -74,12 +80,13 @@ fn decode_reply(data: str) -> Turn {
 
 // Use the system HTTP client. No shell, no inherited proxy or curl config,
 // no note contents, and no prompt in argv.
-fn ask_local(request: ChatRequest) -> Turn needs { std.sys.Process } {
+fn ask_local(request: ChatRequest, port: str) -> Turn needs { std.sys.Process } {
     let failure = Turn { role: "error", content: "Check that Ollama and the selected model are available." }
+    if !valid_port(port) { return move failure }
     let cmd = std.sys.command("/usr/bin/curl")
     cmd.env = .Some([])
     cmd.args = ["-q", "--noproxy", "*", "-fsS", "--max-time", "60", "--max-filesize", "4194304",
-        "-H", "Content-Type: application/json", "--data-binary", "@-", "http://127.0.0.1:11434/api/chat"]
+        "-H", "Content-Type: application/json", "--data-binary", "@-", "http://127.0.0.1:$port/api/chat"]
     let child = std.sys.spawn_stdin(cmd) catch { _ => return move failure }
     child.write_all(std.json.encode(request)) catch { _ => { child.abort(); return move failure } }
     let result = child.close() catch { _ => return move failure }
@@ -90,7 +97,7 @@ fn ask_local(request: ChatRequest) -> Turn needs { std.sys.Process } {
 fn assistant(inbox: std.sync.Channel<Delivery>, replies: std.sync.Channel<Turn>) needs { std.sys.Process } {
     loop {
         let request = inbox.recv() catch { _ => break }
-        let reply = if request.provider == "Ollama" { ask_local(request.request) } else if is_agent(request.provider) { run_agent(request) } else { remote(request) }
+        let reply = if request.provider == "Ollama" { ask_local(request.request, request.port) } else if is_agent(request.provider) { run_agent(request) } else { remote(request) }
         let _ = replies.try_send(move reply)
     }
 }

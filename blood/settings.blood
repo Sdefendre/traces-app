@@ -34,7 +34,20 @@ struct SessionPrefs {
     model: str
 }
 
+@derive(std.Json)
+struct Profile { session: SessionPrefs, models: Vec<SavedModel>, port: str, graph_width: f32 }
+
 fn restore(mut s: State, data: str) -> bool {
+    let profile = std.json.decode<Profile>(data) catch { _ => return restore_session(mut s, data) }
+    if !valid_port(profile.port) || profile.graph_width < 400.0 || profile.graph_width > 680.0 { return false }
+    if !restore_session(mut s, std.json.encode(profile.session)) { return false }
+    s.chat.models = profile.models.clone()
+    s.chat.port = profile.port.clone()
+    s.graph_width = profile.graph_width
+    true
+}
+
+fn restore_session(mut s: State, data: str) -> bool {
     let session = std.json.decode<SessionPrefs>(data) catch { _ => return restore_workspace(mut s, data) }
     if session.layout > 3 || session.shape >= 5 || session.provider >= 9 { return false }
     let workspace = session.workspace.clone()
@@ -104,9 +117,11 @@ fn preferences(s: State) -> str {
         .Cluster => 2u64
         .Particle => 3u64
     }
-    std.json.encode(SessionPrefs { workspace: move workspace, root: s.root.clone(), tabs: move tabs,
+    let session = SessionPrefs { workspace: move workspace, root: s.root.clone(), tabs: move tabs,
         spin: s.spinning, accent_edges: s.accent_edges, graph_start: s.graph_start, layout: mode,
-        shape: s.shape, provider: s.chat.provider, model: s.chat.model.clone() })
+        shape: s.shape, provider: s.chat.provider, model: s.chat.model.clone() }
+    let port = if valid_port(s.chat.port) { s.chat.port.clone() } else { "11434" }
+    std.json.encode(Profile { session: move session, models: s.chat.models.clone(), port: move port, graph_width: s.graph_width })
 }
 
 test "preferences restore only known paths and exclude note text and conversation" {
