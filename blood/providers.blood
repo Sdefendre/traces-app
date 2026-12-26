@@ -1,0 +1,135 @@
+namespace traces
+
+struct Delivery { provider: str, request: ChatRequest }
+
+@derive(std.Json)
+struct Choices { choices: Vec<ChatResponse> }
+@derive(std.Json)
+struct ClaudeRequest { model: str, messages: Vec<Turn>, max_tokens: u64 = 2048 }
+@derive(std.Json)
+struct Part { text: str }
+@derive(std.Json)
+struct Blocks { content: Vec<Part> }
+@derive(std.Json)
+struct Content { role: str, parts: Vec<Part> }
+@derive(std.Json)
+struct GeminiRequest { contents: Vec<Content> }
+@derive(std.Json)
+struct Candidate { content: Content }
+@derive(std.Json)
+struct GeminiReply { candidates: Vec<Candidate> }
+
+fn provider_name(i: u64) -> str {
+    let names: Vec<str> = ["Ollama", "OpenAI", "Anthropic", "Google", "xAI"]
+    names[i].clone()
+}
+
+fn payload(job: Delivery) -> str {
+    if job.provider == "Anthropic" {
+        return std.json.encode(ClaudeRequest { model: job.request.model.clone(), messages: job.request.messages.clone() })
+    }
+    if job.provider == "Google" {
+        let contents: Vec<Content> = []
+        for turn in job.request.messages {
+            let role = if turn.role == "assistant" { "model" } else { "user" }
+            contents.push(Content { role: role.clone(), parts: [Part { text: turn.content.clone() }] })
+        }
+        return std.json.encode(GeminiRequest { contents: move contents })
+    }
+    std.json.encode(job.request)
+}
+
+fn unavailable() -> Turn { Turn { role: "error", content: "Provider request failed. Check model and credentials." } }
+
+fn combine_parts(parts: Vec<Part>) -> Turn {
+    let answer = ""
+    for part in parts { answer.push(part.text) }
+    if answer == "" { return unavailable() }
+    Turn { role: "assistant", content: move answer }
+}
+
+fn decode_remote(provider: str, text: str) -> Turn {
+    if provider == "Google" {
+        let reply = std.json.decode<GeminiReply>(text) catch { _ => return unavailable() }
+        if reply.candidates.len() == 0 { return unavailable() }
+        return combine_parts(reply.candidates[0].content.parts)
+    }
+    if provider == "Anthropic" {
+        let reply = std.json.decode<Blocks>(text) catch { _ => return unavailable() }
+        return combine_parts(reply.content)
+    }
+    let reply = std.json.decode<Choices>(text) catch { _ => return unavailable() }
+    if reply.choices.len() == 0 { return unavailable() }
+    reply.choices[0].message.clone()
+}
+
+fn token_ok(value: [u8]) -> bool {
+    if value.len() == 0 { return false }
+    for b in value {
+        if (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 45 || b == 46 || b == 95 { continue }
+        return false
+    }
+    true
+}
+
+fn remote(job: Delivery) -> Turn needs { std.sys.Process, std.sys.Env } {
+    let model = job.request.model.clone()
+    if !token_ok(model) { return unavailable() }
+    let url = ""
+    let variable = ""
+    let header = "Authorization: Bearer "
+    if job.provider == "OpenAI" {
+        url = "https://api.openai.com/v1/chat/completions"
+        variable = "TRACES_BLOOD_OPENAI_KEY"
+    } else if job.provider == "xAI" {
+        url = "https://api.x.ai/v1/chat/completions"
+        variable = "TRACES_BLOOD_XAI_KEY"
+    } else if job.provider == "Anthropic" {
+        url = "https://api.anthropic.com/v1/messages"
+        variable = "TRACES_BLOOD_ANTHROPIC_KEY"
+        header = "x-api-key: "
+    } else if job.provider == "Google" {
+        url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
+        variable = "TRACES_BLOOD_GOOGLE_KEY"
+        header = "x-goog-api-key: "
+    } else { return unavailable() }
+    let key = std.sys.Env.var(variable) ?? ""
+    if !token_ok(key) { return unavailable() }
+    let cmd = std.sys.command("/usr/bin/curl")
+    cmd.env = .Some([])
+    cmd.args = ["-q", "--noproxy", "*", "-fsS", "--max-time", "60", "--max-filesize", "4194304",
+        "-H", "Content-Type: application/json", "--config", "-", url.clone()]
+    if job.provider == "Anthropic" { cmd.args.push("-H"); cmd.args.push("anthropic-version: 2023-06-01") }
+    let child = std.sys.spawn_stdin(cmd) catch { _ => return unavailable() }
+    child.write_all(config(header, key, payload(job))) catch { _ => { child.abort(); return unavailable() } }
+    let result = child.close() catch { _ => return unavailable() }
+    if result.status is .Code { code: 0 } { return decode_remote(job.provider, result.stdout) }
+    unavailable()
+}
+
+test "provider schemas and header constraints" {
+    assert !token_ok("key\nInjected") && !token_ok("../a") && token_ok("test-only_1.2")
+    assert decode_remote("OpenAI", r#"{"choices":[{"message":{"role":"assistant","content":"yes"}}]}"#).content == "yes"
+    assert decode_remote("Anthropic", r#"{"content":[{"text":"a"},{"text":"b"}]}"#).content == "ab"
+    assert decode_remote("Google", r#"{"candidates":[{"content":{"role":"model","parts":[{"text":"ready"}]}}]}"#).content == "ready"
+    assert decode_remote("xAI", r#"{"choices":[]}"#).role == "error"
+}
+
+// The key and JSON travel over stdin. Escape curl's config string layer.
+fn config(header: str, key: str, body: str) -> str {
+    let escaped = std.text.replace(body, "\\", "\\\\")
+    let quoted = std.text.replace(escaped, "\"", "\\\"")
+    "header = \"$header$key\"\ndata-binary = \"$quoted\"\n"
+}
+
+test "switching providers never shares local messages" {
+    provide { std.sys.MemFs } {
+        let s = State { notes: [note("A", "A.md", "")] }
+        s.chat.prompt = "local"
+        s.chat.history.push(Turn { role: "user", content: "local" })
+        update(mut s, .Provider)
+        assert s.chat.provider == 1 && s.chat.model == ""
+        assert s.chat.prompt == "" && s.chat.history.len() == 0
+        assert config("X: ", "test", "{}") == "header = \"X: test\"\ndata-binary = \"{}\"\n"
+    }
+}

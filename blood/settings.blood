@@ -28,7 +28,7 @@ fn restore(mut s: State, data: str) -> bool {
 
 fn preferences(s: State) -> str {
     std.json.encode(Preferences {
-        light: s.light, size: s.font_size, model: s.chat.model.clone(),
+        light: s.light, size: s.font_size, model: if s.chat.provider == 0 { s.chat.model.clone() } else { "llama3.2" },
         files: s.show_files, last: s.notes[s.current].path.clone()
     })
 }

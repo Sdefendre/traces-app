@@ -30,7 +30,7 @@ struct State {
     zoom: f32 = 1.0
     revision: u64 = 0
 }
-enum Msg { Files, Settings, Dismiss, Theme, Font(f32), SetLayout(Layout), Shape, Pick(f32, f32), Preview, Undo, Redo, Insert(u64), Remove(u64), Name { value: str }, Rename, Folder, Archive, Prompt { value: str }, Model { value: str }, Send, Clear, ToggleChat, Poll, Quit, Graph, Rotate(f32), Zoom(f32), Reset, Flush(u64), Open(u64), Close(u64), New, Save, Append, Edit { line: u64, value: str }, Filter { value: str } }
+enum Msg { Provider, Files, Settings, Dismiss, Theme, Font(f32), SetLayout(Layout), Shape, Pick(f32, f32), Preview, Undo, Redo, Insert(u64), Remove(u64), Name { value: str }, Rename, Folder, Archive, Prompt { value: str }, Model { value: str }, Send, Clear, ToggleChat, Poll, Quit, Graph, Rotate(f32), Zoom(f32), Reset, Flush(u64), Open(u64), Close(u64), New, Save, Append, Edit { line: u64, value: str }, Filter { value: str } }
 
 fn note(title: str, path: str, text: str) -> Note {
     let parts = lines(text)
@@ -168,6 +168,14 @@ fn update(mut s: State, move msg: Msg) needs { std.sys.Fs } {
         .Folder => make_folder(mut s)
         .Archive => archive(mut s)
         .Send => {}
+        .Provider => {
+            if !s.chat.busy {
+                s.chat.provider = (s.chat.provider + 1) % 5
+                s.chat.history = []
+                s.chat.prompt = ""
+                s.chat.model = if s.chat.provider == 0 { "llama3.2" } else { "" }
+            }
+        }
         .ToggleChat => s.show_chat = !s.show_chat
         .Model { value } => s.chat.model = move value
         .Prompt { value } => s.chat.prompt = move value

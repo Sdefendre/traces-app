@@ -8,6 +8,7 @@ struct ChatRequest { model: str, messages: Vec<Turn>, stream: bool = false }
 struct ChatResponse { message: Turn }
 
 struct Chat {
+    provider: u64 = 0
     model: str = "llama3.2"
     prompt: str = ""
     history: Vec<Turn> = []
@@ -18,8 +19,8 @@ fn chat_panel(chat: Chat, light: bool, mut v: ui.View<Msg>) {
     let t = if light { ui.Theme.light() } else { ui.Theme.dark() }
     let accent = v.style(ui.Style { color: .Some(t.accent) })
     let body = v.style(ui.Style { color: .Some(t.muted) })
-    v.text("provider", "Ollama", accent)
-    v.field("model", "Local model", chat.model, ui.FieldSpec {}, |move val| .Model { value: move val })
+    v.button("provider", provider_name(chat.provider), .Provider)
+    v.field("model", "Model", chat.model, ui.FieldSpec {}, |move val| .Model { value: move val })
     v.scroll("history", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
         for i in 0..chat.history.len() {
             let entry = chat.history[i]
@@ -47,6 +48,7 @@ fn decode_reply(data: str) -> Turn {
 fn ask_local(request: ChatRequest) -> Turn needs { std.sys.Process } {
     let failure = Turn { role: "error", content: "Check that Ollama and the selected model are available." }
     let cmd = std.sys.command("/usr/bin/curl")
+    cmd.env = .Some([])
     cmd.args = ["-q", "--noproxy", "*", "-fsS", "--max-time", "60", "--max-filesize", "4194304",
         "-H", "Content-Type: application/json", "--data-binary", "@-", "http://127.0.0.1:11434/api/chat"]
     let child = std.sys.spawn_stdin(cmd) catch { _ => return move failure }
@@ -56,10 +58,11 @@ fn ask_local(request: ChatRequest) -> Turn needs { std.sys.Process } {
     move failure
 }
 
-fn assistant(inbox: std.sync.Channel<ChatRequest>, replies: std.sync.Channel<Turn>) needs { std.sys.Process } {
+fn assistant(inbox: std.sync.Channel<Delivery>, replies: std.sync.Channel<Turn>) needs { std.sys.Process, std.sys.Env } {
     loop {
         let request = inbox.recv() catch { _ => break }
-        let _ = replies.try_send(ask_local(request))
+        let reply = if request.provider == "Ollama" { ask_local(request.request) } else { remote(request) }
+        let _ = replies.try_send(move reply)
     }
 }
 

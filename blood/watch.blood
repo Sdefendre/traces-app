@@ -112,10 +112,10 @@ fn apply_batch(mut s: State, move batch: Batch) needs { std.sys.Fs } {
     rewire(mut s.notes)
 }
 
-fn desktop(mut s: State, initial: Vec<Stamp>) needs { std.sys.Fs, std.sys.Process, ui.WindowHost, std.tasks.Tasks } {
+fn desktop(mut s: State, initial: Vec<Stamp>) needs { std.sys.Fs, std.sys.Process, std.sys.Env, ui.WindowHost, std.tasks.Tasks } {
     let request = std.sync.Channel.new<bool>(1)
     let results = std.sync.Channel.new<Batch>(1)
-    let inbox = std.sync.Channel.new<ChatRequest>(1)
+    let inbox = std.sync.Channel.new<Delivery>(1)
     let replies = std.sync.Channel.new<Turn>(1)
     let runner = ui.app.Runner.open<Window, Msg>()
     defer runner.close()
@@ -138,7 +138,7 @@ fn desktop(mut s: State, initial: Vec<Stamp>) needs { std.sys.Fs, std.sys.Proces
                     if !state.chat.busy && state.chat.prompt.trim() != "" && state.chat.model.trim() != "" {
                         let turns = state.chat.history.clone()
                         turns.push(Turn { role: "user", content: state.chat.prompt.clone() })
-                        if inbox.try_send(ChatRequest { model: state.chat.model.clone(), messages: turns.clone() }) is .Ok(_) {
+                        if inbox.try_send(Delivery { provider: provider_name(state.chat.provider), request: ChatRequest { model: state.chat.model.clone(), messages: turns.clone() } }) is .Ok(_) {
                             state.chat.history = move turns
                             state.chat.busy = true
                             state.chat.prompt = ""

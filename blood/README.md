@@ -30,7 +30,13 @@ For optional persistence, point TRACES_BLOOD_PROFILE at a separate empty
 scratch directory. On normal quit the app stores the last relative path,
 theme, font size, Files visibility and model in traces-blood.json. Omit
 the variable to run without settings files.
-Chat sends the conversation to local Ollama only when you press Send.
+Chat defaults to local Ollama. Clicking the provider cycles through OpenAI,
+Anthropic, Google, xAI and Ollama, clearing the draft, model and conversation
+on each switch. Only Send initiates a request. Remote chat requires an
+explicit model and the corresponding TRACES_BLOOD_OPENAI_KEY,
+TRACES_BLOOD_ANTHROPIC_KEY, TRACES_BLOOD_GOOGLE_KEY or TRACES_BLOOD_XAI_KEY
+environment variable. Remote use can incur charges. Tests use synthetic
+messages and never invoke providers.
 
 ## Cloud reproduction
 
@@ -86,7 +92,7 @@ window. A full replacement decision requires equivalent functionality.
   particle transitions and folder relationships differ from the release.
 - Full file tree, vault chooser, full preferences, flexible panel layout,
   recovery and accessibility testing remain open.
-- Remote providers, account authentication, tool calls, CLI agents, realtime
+- Live provider verification, account authentication, tool calls, CLI agents, realtime
   voice and WebMCP remain open. No live provider calls were made during tests.
 - No signed installer, updater or production migration is included.
 
