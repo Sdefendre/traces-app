@@ -23,7 +23,7 @@ fn preview(item: Note, light: bool, mut v: ui.View<Msg>) {
     let title = v.style(ui.Style { font: ui.Font.sized(24.0, ui.FACE_SEMIBOLD) })
     let sub = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD) })
     let normal = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_REGULAR) })
-    let code = v.style(ui.Style { color: .Some(t.accent) })
+    let code = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_MONO), color: .Some(t.accent) })
     let fence = ""
     v.scroll("reader", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
         for i in 0..item.parts.len() {
@@ -39,8 +39,8 @@ fn preview(item: Note, light: bool, mut v: ui.View<Msg>) {
             else if line.starts_with("- ") || line.starts_with("* ") {
                 let bytes: [u8] = line
                 let rest = std.text.from_utf8_lossy(bytes[2..])
-                v.text("bullet$i", "• $rest", normal)
-            } else { v.text("p$i", line, normal) }
+                paragraph("• $rest", i, normal, code, mut v)
+            } else { paragraph(line, i, normal, code, mut v) }
         }
     }
 }

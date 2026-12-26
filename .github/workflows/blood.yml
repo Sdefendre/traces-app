@@ -29,12 +29,22 @@ jobs:
           blood check --all-errors
           blood test
           blood build --release -o TracesBlood
+          bundle="Traces Blood.app"
+          mkdir -p "$bundle/Contents/MacOS"
+          plutil -lint Info.plist
+          cp Info.plist "$bundle/Contents/"
+          cp TracesBlood "$bundle/Contents/MacOS/"
+          codesign --force --sign - "$bundle"
+          codesign --verify --strict "$bundle"
           swift compare.swift --smoke
+          ditto -c -k --keepParent "$bundle" TracesBlood-app-arm64.zip
           tar -czf TracesBlood-macOS-arm64.tar.gz TracesBlood
       - uses: actions/upload-artifact@v4
         with:
           name: TracesBlood
-          path: blood/TracesBlood-macOS-arm64.tar.gz
+          path: |
+            blood/TracesBlood-macOS-arm64.tar.gz
+            blood/TracesBlood-app-arm64.zip
       - name: Compare Apple Silicon desktop launches
         if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[compare]')
         working-directory: blood

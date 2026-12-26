@@ -1,0 +1,76 @@
+namespace traces
+
+@derive(Copy, Eq)
+enum Kind { Plain, Code, Link, Bold, Emphasis }
+struct Span { kind: Kind, text: str, target: str = "" }
+
+fn spans(data: [u8]) -> Vec<Span> {
+    let result: Vec<Span> = []
+    let cursor: u64 = 0
+    let start: u64 = 0
+    let n = data.len()
+    while cursor < n {
+        let kind = Kind.Plain
+        let count: u64 = 1
+        let pair = ""
+        if data[cursor] == 96 {
+            kind = .Code
+            while cursor + count < n && data[cursor + count] == 96 { count += 1 }
+            pair = std.text.from_utf8_lossy(data[cursor..cursor+count])
+        } else if std.bytes.starts_with(data[cursor..], "[[") {
+            kind = .Link
+            count = 2
+            pair = "]]"
+        } else if std.bytes.starts_with(data[cursor..], "**") {
+            kind = .Bold
+            count = 2
+            pair = "**"
+        } else if data[cursor] == 42 {
+            kind = .Emphasis
+            pair = "*"
+        } else { cursor += 1; continue }
+        let body = cursor + count
+        let end = std.bytes.find(data, body, n, pair)
+        if end == n || body == end { cursor += count; continue }
+        let target = ""
+        let label = std.text.from_utf8_lossy(data[body..end])
+        if kind == .Link {
+            let pipe = std.bytes.find_byte(data, body, end, 124)
+            target = std.text.from_utf8_lossy(data[body..pipe]).trim()
+            if target == "" || pipe + 1 == end { cursor += count; continue }
+            if pipe < end { label = std.text.from_utf8_lossy(data[pipe+1..end]) }
+        }
+        if start < cursor { result.push(Span { kind: .Plain, text: std.text.from_utf8_lossy(data[start..cursor]) }) }
+        result.push(Span { kind, target: move target, text: move label })
+        cursor = end + count
+        start = cursor
+    }
+    if start < n || n == 0 { result.push(Span { kind: .Plain, text: std.text.from_utf8_lossy(data[start..n]) }) }
+    result
+}
+
+fn paragraph(line: str, index: u64, normal: ui.StyleId, code: ui.StyleId, mut v: ui.View<Msg>) {
+    let bold = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_BOLD) })
+    let emphasis = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_MEDIUM) })
+    let parts = spans(line)
+    v.row("para$index", ui.Box { align: .Center }) { mut v =>
+        for i in 0..parts.len() {
+            let part = parts[i]
+            match part.kind {
+                .Link => v.button("link$i", part.text, .Follow { target: part.target.clone() })
+                .Code => v.text("code$i", part.text, code)
+                .Bold => v.text("bold$i", part.text, bold)
+                .Emphasis => v.text("em$i", part.text, emphasis)
+                .Plain => v.text("text$i", part.text, normal)
+            }
+        }
+    }
+}
+
+test "inline aliases preserve targets, code is inert and unmatched delimiters remain literal" {
+    let parts = spans("**Title** `[[hidden]]` [[A#B|Café]] *word* [[open")
+    assert parts.len() == 8
+    assert parts[0].kind == .Bold && parts[2].kind == .Code
+    assert parts[4].target == "A#B" && parts[4].text == "Café"
+    assert parts[6].kind == .Emphasis && parts[7].text == " [[open"
+}

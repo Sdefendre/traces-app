@@ -3,7 +3,7 @@ import Foundation
 import CoreGraphics
 
 let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-let programs = ["Traces.app/Contents/MacOS/Traces", "TracesBlood"]
+let programs = ["Traces.app/Contents/MacOS/Traces", "Traces Blood.app/Contents/MacOS/TracesBlood"]
 func visible(_ pid: Int32) -> Bool {
     let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
     return list.contains { row in
