@@ -22,6 +22,12 @@ async function released() {
       for (const q of ['CAFÉ', 'tally-17.', 'no-such-text', 'synthetic', '[[draft0]]']) results.push(await index.search(q))
     }
     const search = process.hrtime.bigint() - before
+    // New terms bypass the hybrid result cache. Time them separately.
+    const fresh = []
+    const distinctStart = process.hrtime.bigint()
+    for (let i = 0; i < 50; i++) fresh.push(await index.search('tally-' + i + '.'))
+    const distinct = process.hrtime.bigint() - distinctStart
+    console.error('DISTINCT',Number(distinct),JSON.stringify(fresh))
     const last = [...paths.values()].sort().at(-1)
     index.change(last, false)
     assert.equal((await index.graph()).nodes.length, graph.nodes.length - 1)
@@ -84,7 +90,9 @@ function compare(n) {
     })
     edges.sort()
     const expected = ['café', 'tally-17.', 'no-such-text', 'synthetic', '[[draft0]]'].map(q => files.filter(([, text]) => text.includes(q)).map(([p]) => p).sort())
+    const unique = Array.from({length:50},(_,i)=>files.filter(([,text])=>text.includes('tally-'+i+'.')).map(([name])=>name).sort())
     const samples = [[], [], []]
+    const distinct = [[], [], []]
     for (let round = 0; round < 8; round++) {
       for (const id of [round % 3, (round+1) % 3, (round+2) % 3]) {
         const env = { HOME: home, TMPDIR: home + '/', PATH: '/usr/bin:/bin', TRACES_VAULT_DIR: cwd, TRACES_SYNTHETIC_BENCH: '1' }
@@ -96,6 +104,12 @@ function compare(n) {
         if (result.status !== 0) throw result.error || Error(result.stderr.slice(0, 900))
         const lines = result.stderr.split('\n')
         const read = key => lines.find(l => l.startsWith(key + ' ')).slice(key.length + 1)
+        if (id !== 1) {
+          const data = read('DISTINCT')
+          const cut = data.indexOf(' ')
+          assert.deepEqual(JSON.parse(data.slice(cut+1)).map(hits=>hits.sort()),unique)
+          if (round) distinct[id].push(Number(data.slice(0,cut))/1e6)
+        }
         const [cold, warm, count] = read('INDEX').split(' ').map(Number)
         assert.equal(count, n)
         assert.deepEqual(JSON.parse(read('EDGES')).sort(), edges)
@@ -110,6 +124,7 @@ function compare(n) {
       }
     }
     for (let id = 0; id < 3; id++) {
+      if (id !== 1) console.log('DISTINCT_OK',n,id ? 'Hybrid' : 'Electron',JSON.stringify(distinct[id]))
       const median = col => samples[id].map(r => r[col]).sort((a,b) => a-b)[3]
       console.log('PARITY_OK', n, ['Electron','Blood','Hybrid'][id], 'INDEX_MS', median(0), 'SEARCH_50_MS', median(1), 'RESTORE_MS', median(2), JSON.stringify(samples[id]))
     }
