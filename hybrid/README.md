@@ -19,7 +19,7 @@ with the user's privileges, not an OS sandbox.
 Use the Hybrid comparison workflow on the branch. It pins Blood 0.0.23 and
 verifies the archive hashes for Electron 0.2.3 and Blood 60e9921. The latter
 comes from Actions run 51899322068 and must still be retained. The workflow
-builds the optional package with hybrid/builder.cjs. Normal release packaging
+builds the optional package with hybrid/builder.mjs. Normal release packaging
 is unchanged. The artifact is ad hoc signed and intended for disposable test
 profiles on a runner. It shares the production Electron bundle identity.
 

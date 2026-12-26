@@ -1,10 +1,11 @@
+import parser from '../main/dist/main/ipc/vault-parser.js'
 // Compare complete worker responses, including edge order, weights and file sizes.
-const assert = require('node:assert/strict')
-const {Worker} = require('node:worker_threads')
-const {once} = require('node:events')
-const fs = require('node:fs')
-const os = require('node:os')
-const path = require('node:path')
+import assert from 'node:assert/strict'
+import {Worker} from 'node:worker_threads'
+import {once} from 'node:events'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hybrid-parity-'))
 const workers = []
 function create(helper, mode) {
@@ -19,7 +20,7 @@ async function compare(query, changes = []) {
     worker.postMessage({query,changes:new Map(changes)})
     const [{error,result,folders}] = await reply
     if (error) throw error
-    if (folders) require('../main/dist/main/ipc/vault-parser.js').expandFolders(result,folders)
+    if (folders) parser.expandFolders(result,folders)
     return result
   }))
   for (const value of values.slice(1)) assert.deepEqual(value,values[0])

@@ -1,5 +1,5 @@
-const assert = require('node:assert/strict')
-const {execFileSync} = require('node:child_process')
+import assert from 'node:assert/strict'
+import {execFileSync} from 'node:child_process'
 const edit = (id, text) => ({id, text:text ?? '', active:text !== null})
 const search = (query, ...edits) => ({edits, query, search:true, folders:[], roots:[]})
 const requests = [

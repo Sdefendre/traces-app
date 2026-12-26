@@ -1,14 +1,18 @@
+import { createRequire } from 'node:module'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 // Run with Node in the same directory as the released app and Blood binary.
-const fs = require('node:fs')
-const path = require('node:path')
-const os = require('node:os')
-const assert = require('node:assert/strict')
+import fs from 'node:fs'
+import path from 'node:path'
+import os from 'node:os'
+import assert from 'node:assert/strict'
 const electron = path.resolve('Traces.app/Contents/MacOS/Traces')
 const native = path.resolve('Traces Blood.app/Contents/MacOS/TracesBlood')
 const hybrid = path.resolve('Hybrid.app/Contents/MacOS/Traces')
 
 async function released() {
-  const { startIndex } = require(path.join(process.resourcesPath, 'app.asar/main/dist/main/ipc/vault-file-cache.js'))
+  const load = createRequire(path.join(process.resourcesPath, 'app.asar/package.json'))
+  const { startIndex } = load('./main/dist/main/ipc/vault-file-cache.js')
   const start = process.hrtime.bigint()
   const index = startIndex(process.cwd())
   try {
@@ -98,7 +102,7 @@ function compare(n) {
         const env = { HOME: home, TMPDIR: home + '/', PATH: '/usr/bin:/bin', TRACES_VAULT_DIR: cwd, TRACES_SYNTHETIC_BENCH: '1' }
         if (id === 2) env.TRACES_INDEX_ENGINE = 'required'
         if (id !== 1) env.ELECTRON_RUN_AS_NODE = '1'
-        const result = require('node:child_process').spawnSync([electron,native,hybrid][id], id === 1 ? [] : [__filename, '--released'], {
+        const result = spawnSync([electron,native,hybrid][id], id === 1 ? [] : [fileURLToPath(import.meta.url), '--released'], {
           cwd, env, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, timeout: 60000
         })
         if (result.status !== 0) throw result.error || Error(result.stderr.slice(0, 900))

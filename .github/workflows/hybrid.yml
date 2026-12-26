@@ -24,7 +24,7 @@ jobs:
           cd hybrid
           blood pkg lock
           blood build --release -o traces-index
-          node smoke.cjs
+          node smoke.mjs
       - uses: pnpm/action-setup@v6
         with:
           version: 10
@@ -37,14 +37,15 @@ jobs:
       - name: Compare worker results and forced helper exit
         run: |
           clang hybrid/exit-after-reply.c -o hybrid/exit-after-reply
-          node hybrid/parity.cjs
+          node hybrid/parity.mjs
       - run: pnpm build:next
       - name: Package hybrid with helper required
         env:
           TRACES_INDEX_ENGINE: required
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: |
-          pnpm exec electron-builder --config hybrid/builder.cjs --mac --arm64 --dir --publish never
+          node hybrid/builder.mjs > hybrid/builder.json
+          pnpm exec electron-builder --config hybrid/builder.json --mac --arm64 --dir --publish never
           mv release/mac-arm64/Traces.app hybrid/Hybrid.app
           cd hybrid
           codesign --verify --deep --strict Hybrid.app
@@ -67,5 +68,5 @@ jobs:
           curl -fsSL --retry 3 https://github.com/Sdefendre/traces-app/releases/download/v0.2.3/Traces-0.2.3-arm64-mac.zip -o old.zip
           echo "a73b953726b1442228fcec8f8ab962f1fd2f8d0d798700340b1c001e82734166  old.zip" | shasum -a 256 -c -
           ditto -x -k old.zip .
-          node compare.cjs
+          node compare.mjs
           swift compare.swift
