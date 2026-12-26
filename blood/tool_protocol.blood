@@ -6,7 +6,8 @@ fn tool_payload(provider: str, body: str) -> str {
     let prefix = r#"{"name":"vault","description":"Request one user-reviewed Markdown operation. Use exact relative paths. New files must be root .md files. text is the query, full write content or unique old passage. replacement is the edited passage. Use empty strings for unused fields. Delete archives the note.","#
     let args = if provider == "Anthropic" { "input_schema" } else { "parameters" }
     let function_json = "$prefix\"$args\":$schema}"
-    let tools = if provider == "Anthropic" { function_json.clone() }
+    let tools = if provider == "ChatGPT" { std.text.replace(function_json, "{\"name\":\"vault\"", "{\"type\":\"function\",\"name\":\"vault\"") }
+        else if provider == "Anthropic" { function_json.clone() }
         else if provider == "Google" { "{\"functionDeclarations\":[$function_json]}" }
         else { "{\"type\":\"function\",\"function\":$function_json}" }
     let base = slice_text(body, 0, body.len() - 1)

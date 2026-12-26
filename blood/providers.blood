@@ -20,11 +20,14 @@ struct Candidate { content: Content }
 struct GeminiReply { candidates: Vec<Candidate> }
 
 fn provider_name(i: u64) -> str {
-    let names: Vec<str> = ["Ollama", "OpenAI", "Anthropic", "Google", "xAI", "Codex CLI", "Claude CLI", "Grok CLI"]
+    let names: Vec<str> = ["Ollama", "OpenAI", "Anthropic", "Google", "xAI", "Codex CLI", "Claude CLI", "Grok CLI", "ChatGPT"]
     names[i].clone()
 }
 
 fn payload(job: Delivery) -> str {
+    if job.provider == "ChatGPT" {
+        return std.json.encode(PlanRequest { model: job.request.model.clone(), input: job.request.messages.clone() })
+    }
     if job.provider == "Anthropic" {
         return std.json.encode(ClaudeRequest { model: job.request.model.clone(), messages: job.request.messages.clone() })
     }
@@ -77,7 +80,8 @@ fn remote(job: Delivery) -> Turn needs { std.sys.Process } {
     if !token_ok(model) { return unavailable() }
     let url = ""
     let header = "Authorization: Bearer "
-    if job.provider == "OpenAI" {
+    if job.provider == "ChatGPT" { url = "https://api.openai.com/v1/responses" }
+    else if job.provider == "OpenAI" {
         url = "https://api.openai.com/v1/chat/completions"
     } else if job.provider == "xAI" {
         url = "https://api.x.ai/v1/chat/completions"
@@ -95,12 +99,14 @@ fn remote(job: Delivery) -> Turn needs { std.sys.Process } {
     cmd.args = ["-q", "--noproxy", "*", "-fsS", "--max-time", "60", "--max-filesize", "4194304",
         "-H", "Content-Type: application/json", "--config", "-", url.clone()]
     if job.provider == "Anthropic" { cmd.args.push("-H"); cmd.args.push("anthropic-version: 2023-06-01") }
+    if job.provider == "ChatGPT" { cmd.args.push("-H"); cmd.args.push("Accept: text/event-stream") }
     let child = std.sys.spawn_stdin(cmd) catch { _ => return unavailable() }
     let body = payload(job)
     if job.tools { body = tool_payload(job.provider, body) }
     child.write_all(config(header, key, body)) catch { _ => { child.abort(); return unavailable() } }
     let result = child.close() catch { _ => return unavailable() }
     if result.status is .Code { code: 0 } {
+        if job.provider == "ChatGPT" { return plan_reply(result.stdout, job.tools) }
         if job.tools {
             if proposed_action(job.provider, result.stdout) is .Some(action) {
                 return Turn { role: "proposal", content: std.json.encode(action) }

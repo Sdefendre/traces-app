@@ -1,0 +1,66 @@
+namespace traces
+
+extern service Account {
+    fn login() = "traces_login"
+    fn logout() = "traces_logout"
+    fn status() -> i32 = "traces_account"
+    fn size() -> u64 = "traces_token_size"
+    fn read(mut data: [u8]) = "traces_token"
+}
+
+fn account_token() -> str needs { Account } {
+    let size = Account.size()
+    if size == 0 { return "" }
+    provide { std.mem.Arena } {
+        let bytes: [u8] = std.slice.new<u8>(size, 0u8)
+        Account.read(mut bytes)
+        return std.text.from_utf8_lossy(bytes)
+    }
+}
+
+@derive(std.Json)
+struct PlanRequest {
+    model: str, input: Vec<Turn>, instructions: str = "You are Traces, a Markdown note assistant.",
+    store: bool = false, stream: bool = true
+}
+@derive(std.Json)
+struct EventDelta { delta: str }
+@derive(std.Json)
+struct CallDone { name: str, arguments: str }
+@derive(std.Json)
+struct EventKind { type: str }
+
+fn plan_reply(data: str, tools: bool) -> Turn {
+    let output = ""
+    let proposed = ""
+    let complete = false
+    for line in lines(data) {
+        if !line.starts_with("data:") { continue }
+        let json = (line.strip_prefix("data:") ?? "").trim()
+        if json == "[DONE]" { continue }
+        let event = std.json.decode<EventKind>(json) catch { _ => return unavailable() }
+        if event.type == "response.output_text.delta" {
+            let chunk = std.json.decode<EventDelta>(json) catch { _ => return unavailable() }
+            output.push(chunk.delta)
+        } else if event.type == "response.function_call_arguments.done" && tools {
+            let call = std.json.decode<CallDone>(json) catch { _ => return unavailable() }
+            if call.name != "vault" || proposed != "" { return unavailable() }
+            let action = std.json.decode<VaultAction>(call.arguments) catch { _ => return unavailable() }
+            proposed = std.json.encode(action)
+        } else if event.type == "response.completed" { complete = true }
+        else if event.type == "response.failed" || event.type == "response.incomplete" || event.type == "error" { return unavailable() }
+    }
+    if !complete { return unavailable() }
+    if proposed != "" { return Turn { role: "proposal", content: move proposed } }
+    if output == "" { return unavailable() }
+    Turn { role: "assistant", content: move output }
+}
+
+test "ChatGPT plan responses require complete streams and opt out of storage" {
+    let data = r#"data: {"type":"response.output_text.delta","delta":"Hello"}"#
+    assert plan_reply(data, false).role == "error"
+    let finish = r#"data: {"type":"response.completed"}"#
+    assert plan_reply("$data\n$finish", false).content == "Hello"
+    let encoded = std.json.encode(PlanRequest { model: "test", input: [] })
+    assert encoded.contains("\"store\":false") && encoded.contains("\"stream\":true")
+}

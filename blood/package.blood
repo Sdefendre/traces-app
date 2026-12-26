@@ -4,9 +4,9 @@ Package {
     ffi: Ffi {
         symbols: ["traces_*"]
         macos: Link {
-            c_sources: ["bridge.m"]
+            c_sources: ["bridge.m", "account.m"]
             c_flags: ["-std=c23", "-fobjc-arc"]
-            frameworks: ["AppKit", "Foundation", "WebKit"]
+            frameworks: ["AppKit", "Foundation", "WebKit", "Security"]
         }
     }
     deps: [

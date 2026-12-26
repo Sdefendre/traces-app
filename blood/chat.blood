@@ -8,6 +8,7 @@ struct ChatRequest { model: str, messages: Vec<Turn>, stream: bool = false }
 struct ChatResponse { message: Turn }
 
 struct Chat {
+    account: i32 = 0
     tools: bool = false
     original: Option<str> = .None
     pending: Option<VaultAction> = .None
@@ -24,13 +25,18 @@ fn chat_panel(chat: Chat, light: bool, mut v: ui.View<Msg>) {
     let accent = v.style(ui.Style { color: .Some(t.accent) })
     let body = v.style(ui.Style { color: .Some(t.muted) })
     v.button("provider", provider_name(chat.provider), .Provider)
-    if chat.provider >= 5 {
+    if chat.provider == 8 {
+        let label = if chat.account == 2 { "Sign out" } else if chat.account == 1 { "Cancel sign-in" } else { "Sign in with ChatGPT" }
+        v.button("account", label, .SignIn)
+        if chat.account == -1 { v.text("failure", "Sign-in failed.", accent) }
+    }
+    if chat.provider >= 5 && chat.provider < 8 {
         v.text("notice", "CLI can access this folder.", accent)
         if chat.provider == 7 { v.text("argv", "Prompt visible in argv.", accent) }
     } else {
     v.field("model", "Model", chat.model, ui.FieldSpec {}, |move val| .Model { value: move val })
     }
-    if chat.provider > 0 && chat.provider < 5 {
+    if (chat.provider > 0 && chat.provider < 5) || chat.provider == 8 {
         v.button("tools", if chat.tools { "Note tools ✓" } else { "Note tools" }, .Tools)
     }
     v.scroll("history", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>

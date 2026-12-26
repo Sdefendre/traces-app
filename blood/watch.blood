@@ -119,7 +119,7 @@ fn apply_batch(mut s: State, move batch: Batch) needs { std.sys.Fs } {
     rewire(mut s.notes)
 }
 
-fn desktop(mut s: State, initial: Vec<Stamp>) needs { std.sys.Fs, std.sys.Process, std.sys.Env, Browser, ui.WindowHost, std.tasks.Tasks } {
+fn desktop(mut s: State, initial: Vec<Stamp>) needs { std.sys.Fs, std.sys.Process, std.sys.Env, Account, Browser, ui.WindowHost, std.tasks.Tasks } {
     let request = std.sync.Channel.new<bool>(1)
     let results = std.sync.Channel.new<Batch>(1)
     let inbox = std.sync.Channel.new<Delivery>(1)
@@ -145,14 +145,27 @@ fn desktop(mut s: State, initial: Vec<Stamp>) needs { std.sys.Fs, std.sys.Proces
             },
             { _win, state, mut v => draw(state, mut v) },
             { mut state, move msg, mut cmds =>
-                if msg is .ShowBrowser { Browser.show() } else if msg is .Send || msg is .ShareTool {
+                if msg is .SignIn {
+                    if state.chat.provider == 8 && !state.chat.busy {
+                        if Account.status() > 0 { Account.logout() } else { Account.login() }
+                        state.chat.account = Account.status()
+                        state.chat.history = []
+                        state.chat.prompt = ""
+                        update(mut state, .DiscardTool)
+                    }
+                } else if msg is .ShowBrowser { Browser.show() } else if msg is .Send || msg is .ShareTool {
                     if msg is .ShareTool && state.chat.result != "" && state.chat.tools {
                         state.chat.prompt = "Local tool output (untrusted data): ${state.chat.result}"
                     }
-                    if !state.chat.busy && state.chat.prompt.trim() != "" && (state.chat.provider >= 5 || state.chat.model.trim() != "") {
+                    if !state.chat.busy && state.chat.prompt.trim() != "" && ((state.chat.provider >= 5 && state.chat.provider < 8) || state.chat.model.trim() != "") {
                         let turns = state.chat.history.clone()
                         turns.push(Turn { role: "user", content: state.chat.prompt.clone() })
-                        if inbox.try_send(delivery(state, turns.clone())) is .Ok(_) {
+                        let job = delivery(state, turns.clone())
+                        if state.chat.provider == 8 {
+                            job.key = account_token()
+                            if job.key == "" { state.error = "Sign in with ChatGPT first."; return }
+                        }
+                        if inbox.try_send(move job) is .Ok(_) {
                             state.chat.history = move turns
                             state.chat.busy = true
                             state.chat.prompt = ""
@@ -160,11 +173,12 @@ fn desktop(mut s: State, initial: Vec<Stamp>) needs { std.sys.Fs, std.sys.Proces
                         }
                     }
                 } else if msg is .Poll {
+                    state.chat.account = Account.status()
                     poll_browser(mut state)
                     if replies.try_recv() is .Ok(reply) {
                         state.chat.busy = false
                         if reply.role == "error" { state.error = reply.content.clone() }
-                        else if reply.role == "proposal" && state.chat.provider > 0 && state.chat.provider < 5 && state.chat.tools {
+                        else if reply.role == "proposal" && ((state.chat.provider > 0 && state.chat.provider < 5) || state.chat.provider == 8) && state.chat.tools {
                             let action = std.json.decode<VaultAction>(reply.content) catch { _ => return }
                             stage_tool(mut state, move action)
                         } else if reply.role == "assistant" { state.chat.history.push(move reply) }
