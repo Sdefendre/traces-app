@@ -9,6 +9,6 @@
   <key>CFBundleShortVersionString</key><string>0.1.0</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSMicrophoneUsageDescription</key><string>Send microphone audio to OpenAI when you start a voice session.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Send microphone audio to your selected voice provider, OpenAI or Grok, when you start a session.</string>
 </dict>
 </plist>

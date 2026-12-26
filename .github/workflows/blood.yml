@@ -27,6 +27,8 @@ jobs:
           node --test bridge.test.cjs
           clang -fobjc-arc -framework AppKit -framework Security account-test.m -o "$RUNNER_TEMP/account-test"
           "$RUNNER_TEMP/account-test"
+          clang -fobjc-arc -framework AppKit -framework Security platform-test.m -o "$RUNNER_TEMP/platform-test"
+          "$RUNNER_TEMP/platform-test"
           blood --version
           probe="$RUNNER_TEMP/BridgeProbe.app/Contents"
           mkdir -p "$probe/MacOS" "$probe/Resources"

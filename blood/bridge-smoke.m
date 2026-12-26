@@ -15,6 +15,11 @@ int main(void) {
                 [panel.view callAsyncJavaScript:
                     @"if(typeof toggle !== 'function') throw Error('script unavailable');"
                      "const data = await send('search-notes','Demo');"
+                     "const peer = new RTCPeerConnection({iceServers:[]});"
+                     "try { peer.addTransceiver('audio',{direction:'recvonly'});"
+                     "peer.createDataChannel('oai-events'); const offer = await peer.createOffer();"
+                     "if(!offer.sdp.includes('m=audio') || !offer.sdp.includes('m=application')) throw Error('missing media');"
+                     "} finally {peer.close()}"
                      "return [data.count, document.querySelector('#tools').textContent,"
                      "typeof RTCPeerConnection, typeof navigator.mediaDevices?.getUserMedia];"
                     arguments:@{} inFrame:nil inContentWorld:WKContentWorld.pageWorld
@@ -23,7 +28,7 @@ int main(void) {
                             NSLog(@"WebKit smoke failed %@", error);
                             exit(2);
                         }
-                        NSLog(@"WebKit round trip OK %@", result);
+                        NSLog(@"WebKit round trip OK, WebRTC audio and data offer OK %@", result);
                         done = YES;
                     }];
             }

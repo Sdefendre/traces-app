@@ -3,9 +3,16 @@
 static NSMutableSet<NSString *> *remembered;
 static BOOL storageFailure;
 
+#ifdef TRACES_PLATFORM_TEST
+static NSString *testSessionService;
+#define PLAN_SERVICE testSessionService
+#else
+#define PLAN_SERVICE @"Traces Blood ChatGPT sessions"
+#endif
+
 static NSMutableDictionary *planQuery(NSString *subject) {
     NSMutableDictionary *query = [@{(__bridge id)kSecClass:(__bridge id)kSecClassGenericPassword,
-        (__bridge id)kSecAttrService:@"Traces Blood ChatGPT sessions"} mutableCopy];
+        (__bridge id)kSecAttrService:PLAN_SERVICE} mutableCopy];
     if (subject) query[(__bridge id)kSecAttrAccount] = subject;
     return query;
 }
@@ -83,8 +90,13 @@ int32_t traces_restore_accounts(void) {
         NSDictionary *record = decodeSession(item[(__bridge id)kSecValueData],subject);
         if (!record) continue;
         NSUInteger i = sessionIndex(subject);
+        // Loading the picker must never write credentials. A refresh in another
+        // instance may have rotated this grant since the previous read.
         if (i == NSNotFound) [sessions addObject:record];
-        else if (!saveSession(sessions[i])) { storageFailure = YES; continue; }
+        else if (![sessions[i] isEqual:record]) {
+            if ([subject isEqual:activeSubject]) continue;
+            sessions[i] = record;
+        }
         [remembered addObject:subject];
         count++;
     }
