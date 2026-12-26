@@ -9,6 +9,12 @@ Traces is a product of **Defendre Solutions LLC**.
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-25
+
+### Performance
+- Desktop search reuses lowercase note text in memory. Saving a note refreshes its index entry, so the next search can find the edit without rereading the vault.
+- A background worker builds the graph and reuses parsed wiki-links from unchanged notes. Switching folders clears the previous vault’s index.
+
 ### Fixed
 - `pnpm-workspace.yaml` lists `onlyBuiltDependencies` as a YAML array, so pnpm 10 runs Electron's install script. The quoted string was one package name, and `pnpm install` left Electron without a binary.
 - `publicHoistPattern` hoists eslint plugins so `pnpm lint` can load `eslint-plugin-react-hooks`.
