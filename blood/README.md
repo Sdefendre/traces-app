@@ -150,6 +150,7 @@ The Node harness launches the published Electron executable in Node mode
 and loads its packaged vault worker. It compares that worker with the native
 executable's headless index mode. It checks the full sets of wiki, sibling and
 cross-folder edges plus all 50 search result sets against a generated oracle for 256 and 2,048 notes.
+The current fixture also includes repeated, reciprocal, self and aliased links.
 Results exclude process startup. Cold index includes launching Electron's
 worker. Both build folder relationships. The comparison checks edge
 endpoints and types, excluding display names, weights, styling and layout. Warm search includes worker messaging on Electron. The fixtures
@@ -181,7 +182,8 @@ window. A full replacement decision requires equivalent functionality.
   editor displays logical line numbers and follows the caret in wrapped rows.
   Preview supports headings through level four, quotes, lists, aliases, code
   spans, bold and simple emphasis. Missing links create sibling notes.
-  Nested formatting, syntax highlighting, regex search, precise font metrics,
+  Source highlighting covers headings, quotes, links, emphasis and code.
+  Full nested formatting, regex search, precise font metrics,
   smooth scrolling, spell checking and accessibility remain incomplete.
 - Files has a collapsible tree for folders containing notes. Search exposes
   matching descendants. Saving a changed heading can rename the note after

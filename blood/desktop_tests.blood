@@ -37,3 +37,33 @@ test "input composition remains provisional until commit" {
         assert s.notes[0].body == "課" && s.composition == "" && s.revision == 1
     }
 }
+
+test "long document find and replace renders the selected final row and undoes cleanly" {
+    provide { std.sys.MemFs } {
+        let shell = ui.Window.headless(.Dark)
+        let scene = ui.Scene.open<Msg>(1024u64, 1120.0, 740.0)
+        scene.prefer(.Instant)
+        let body = "# Heading\n~~~\n[[sample]]\n~~~\n"
+        for i in 0..75 { body.push("**Row** $i\n") }
+        body.push("Last café")
+        let s = State { notes: [note("A", "A.md", body)], needle: "café", replacement: "page" }
+        open_note(mut s, 0)
+        update(mut s, .ToggleFind)
+        update(mut s, .Find(false))
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let parent = ui.key("root").child("note")
+        assert scene.rect_of(parent.child("find-row").child("next")) is .Some(_)
+        let doc = parent.child("pages").child("document")
+        let visible = false
+        for i in 0..32 {
+            if scene.rect_of(doc.child("row$i").child("selection")) is .Some(rect) {
+                visible = rect.y >= 0.0 && rect.y + rect.h <= 740.0
+            }
+        }
+        assert visible
+        update(mut s, .Replace(false))
+        assert s.notes[0].body.ends_with("Last page")
+        update(mut s, .Undo)
+        assert s.notes[0].body == body
+    }
+}

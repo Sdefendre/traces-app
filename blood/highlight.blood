@@ -1,0 +1,57 @@
+namespace traces
+
+// Source ranges include delimiters so styling cannot move the caret or alter a copy.
+struct SourceRun { start: u64, end: u64, kind: Kind }
+
+fn source_runs(data: [u8], base: Kind) -> Vec<SourceRun> {
+    let runs: Vec<SourceRun> = []
+    let start: u64 = 0
+    let i: u64 = 0
+    let n = data.len()
+    if base == .Code { return [SourceRun { start: 0, end: n, kind: base }] }
+    while i < n {
+        let close = ""
+        let kind = Kind.Plain
+        if std.bytes.starts_with(data[i..], "[[") { close = "]]"; kind = .Link }
+        else if data[i] == 96 {
+            let j = i + 1
+            while j < n && data[j] == 96 { j += 1 }
+            close = slice_text(data, i, j)
+            kind = .Code
+        } else if std.bytes.starts_with(data[i..], "**") { close = "**"; kind = .Bold }
+        else if data[i] == 42 { close = "*"; kind = .Emphasis }
+        else { i += 1; continue }
+        let body = i + close.len()
+        let stop = std.bytes.find(data, body, n, close)
+        if stop == n || stop == body { i = body; continue }
+        if start < i { runs.push(SourceRun { start, end: i, kind: base }) }
+        start = stop + close.len()
+        runs.push(SourceRun { start: i, end: start, kind })
+        i = start
+    }
+    if start < n { runs.push(SourceRun { start, end: n, kind: base }) }
+    runs
+}
+
+@derive(Copy)
+struct Palette { normal: ui.StyleId, accent: ui.StyleId, muted: ui.StyleId }
+
+fn paint_source(line: str, runs: Vec<SourceRun>, a: u64, b: u64, colors: Palette, mut v: ui.View<Msg>) {
+    for run in runs {
+        if run.end <= a || run.start >= b { continue }
+        let left = if run.start < a { a } else { run.start }
+        let right = if run.end > b { b } else { run.end }
+        let style = if run.kind == .Plain { colors.normal } else if run.kind == .Code || run.kind == .Emphasis { colors.muted } else { colors.accent }
+        v.text("source$left", slice_text(line, left, right), style)
+    }
+}
+
+test "editor styling preserves exact Markdown bytes and leaves code links inert" {
+    let line = "é [[A|alias]] `[[B]]` **bold**"
+    let runs = source_runs(line, .Plain)
+    let copy = ""
+    for run in runs { copy.push(slice_text(line, run.start, run.end)) }
+    assert copy == line && runs.len() == 6
+    assert runs[1].kind == .Link && runs[3].kind == .Code && runs[5].kind == .Bold
+    assert source_runs(line, .Code).len() == 1
+}

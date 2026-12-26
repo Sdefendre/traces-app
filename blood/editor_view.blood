@@ -68,29 +68,47 @@ fn document_view(item: Note, composition: str, size: f32, light: bool, available
     for j in top..(top + capacity) { rows.push(all[j]) }
     let number_style = v.style(ui.Style { font, color: .Some(t.muted) })
     let ordinary = v.style(ui.Style { font })
+    let colors = Palette { normal: ordinary, muted: number_style, accent: v.style(ui.Style { font, color: .Some(t.accent) }) }
     let highlight = v.style(ui.Style { font, bg: .Some(t.accent), color: .Some(t.bg) })
     let cursor = v.style(ui.Style { bg: .Some(t.accent) })
     let (a, b) = selection(item.cursor)
     v.col("pages", ui.Box { h: .Fill }) { mut v =>
         v.col("document", ui.Box { w: .Fill }) { mut v =>
+            let fence = ""
+            for j in 0..(line_number - 1) {
+                if fence == "" { fence = fence_marker(item.parts[j]) }
+                else if closes_fence(item.parts[j], fence) { fence = "" }
+            }
             let number = line_number
             for i in 0..rows.len() {
                 let label = if top + i > 0 && all[top + i - 1].continues { "" } else { "$number" }
+                let source = item.parts[number - 1]
+                let base = Kind.Plain
+                if fence != "" {
+                    base = .Code
+                    if !rows[i].continues && closes_fence(source, fence) { fence = "" }
+                } else if fence_marker(source) != "" {
+                    base = .Code
+                    if !rows[i].continues { fence = fence_marker(source) }
+                } else if source.starts_with("# ") || source.starts_with("## ") || source.starts_with("### ") || source.starts_with("#### ") {
+                    base = .Bold
+                } else if source.starts_with("> ") { base = .Emphasis }
                 if !rows[i].continues { number += 1 }
                 let offset = rows[i].start
                 let end = rows[i].end
                 let line = slice_text(item.body, offset, end)
+                let runs = source_runs(line, base)
                 let left = if a <= offset { 0u64 } else if a >= end { line.len() } else { a - offset }
                 let right = if b <= offset { 0u64 } else if b >= end { line.len() } else { b - offset }
                 v.row("row$i", ui.Box { w: .Fill, h: .Fixed(size + 8.0), align: .Center, gap: 0.0 }) { mut v =>
                     v.text_box("line", label, .Fixed(gutter), .Fixed(size + 8.0), number_style)
-                    if left > 0 { v.text("before", slice_text(line, 0, left), ordinary) }
+                    if left > 0 { paint_source(line, runs, 0, left, colors, mut v) }
                     if left < right { v.text("selection", slice_text(line, left, right), highlight) }
                     if a == b && a >= offset && (a < end || (a == end && !rows[i].continues)) {
                         if composition != "" { v.text("composition", composition, highlight) }
                         v.text_box("caret", "", .Fixed(2.0), .Fixed(size + 3.0), cursor)
                     }
-                    if right < line.len() { v.text("after", slice_text(line, right, line.len()), ordinary) }
+                    if right < line.len() { paint_source(line, runs, right, line.len(), colors, mut v) }
                     v.space()
                 }
             }
