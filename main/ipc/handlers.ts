@@ -188,7 +188,10 @@ export function registerIpcHandlers(vaultRoot: string) {
 
   ipcMain.handle('vault:getGraphData', async () => {
     const root = getVaultRoot();
-    return ensureIndex(root).graph();
+    const index = ensureIndex(root);
+    await index.graph();
+    // A watcher rescan may have replaced the in-flight first build.
+    return index.graph();
   });
 
   ipcMain.handle('settings:load', async () => {

@@ -39,10 +39,10 @@ export class VaultIndex {
     this.changes.set(key, present);
   }
 
-  private request(query?: string): Promise<Result> {
+  private request(query?: string, rescan = false): Promise<Result> {
     if (this.failure) return Promise.reject(this.failure);
     return new Promise((resolve, reject) => {
-      this.worker.postMessage({ changes: this.changes, query } satisfies IndexRequest);
+      this.worker.postMessage({ changes: this.changes, query, rescan } satisfies IndexRequest);
       this.changes.clear();
       this.pending.push({ resolve, reject });
     });
@@ -62,6 +62,17 @@ export class VaultIndex {
       });
     }
     return this.cachedGraph;
+  }
+
+  rescan() {
+    // Drop the cached graph and rebuild from disk after the watcher attaches.
+    this.cachedGraph = undefined;
+    const graph = this.request(undefined, true) as Promise<GraphData>;
+    this.cachedGraph = graph;
+    graph.catch(() => {
+      if (this.cachedGraph === graph) this.cachedGraph = undefined;
+    });
+    return graph;
   }
 
   close(error = new Error('Vault index closed')) {

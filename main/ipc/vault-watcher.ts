@@ -96,6 +96,9 @@ export async function startVaultWatcher(
   watcher.on('change', (p) => handleChange('change', p));
   watcher.on('unlink', (p) => handleChange('unlink', p));
 
+  // The renderer may already have indexed this vault. ignoreInitial hides
+  // files that changed before watch() started, so rebuild from disk once.
+  if (existingIndex) await index.rescan();
   await pushGraph();
 }
 
