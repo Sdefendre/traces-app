@@ -1,0 +1,119 @@
+namespace traces
+
+@derive(Copy)
+struct Caret { anchor: u64 = 0, head: u64 = 0 }
+
+fn selection(c: Caret) -> (u64, u64) {
+    if c.anchor < c.head { (c.anchor, c.head) } else { (c.head, c.anchor) }
+}
+
+fn slice_text(data: [u8], a: u64, b: u64) -> str {
+    std.text.from_utf8_lossy(data[a..b])
+}
+
+fn point_at(mut item: Note, pos: u64, extend: bool) {
+    if pos > item.body.len() || !item.body.is_char_boundary(pos) { return }
+    item.cursor.head = pos
+    if !extend { item.cursor.anchor = pos }
+}
+
+fn replace_range(mut s: State, replacement: str) {
+    let i = s.current
+    let (a, b) = selection(s.notes[i].cursor)
+    let before = slice_text(s.notes[i].body, 0, a)
+    let after = slice_text(s.notes[i].body, b, s.notes[i].body.len())
+    let next = "$before$replacement$after"
+    change_body(mut s, next)
+    point_at(mut s.notes[i], a + replacement.len(), false)
+}
+
+fn advance(text: str, pos: u64, right: bool) -> u64 {
+    if right {
+        if pos == text.len() { return pos }
+        return std.text.next_grapheme_bytes(text, pos)
+    }
+    if pos == 0 { return 0 }
+    std.text.prev_grapheme_bytes(text, pos)
+}
+
+fn line_begin(data: [u8], pos: u64) -> u64 {
+    let i = pos
+    while i > 0 && data[i - 1] != 10 { i -= 1 }
+    i
+}
+
+fn line_end(data: [u8], pos: u64) -> u64 {
+    std.bytes.find_byte(data, pos, data.len(), 10)
+}
+
+fn offset_column(text: str, start: u64, column: u64) -> u64 {
+    let end = line_end(text, start)
+    let at = start
+    for i in 0..column {
+        if at >= end { break }
+        at = advance(text, at, true)
+    }
+    at
+}
+
+fn vertical(text: str, pos: u64, down: bool) -> u64 {
+    let start = line_begin(text, pos)
+    let col = std.text.grapheme_count(slice_text(text, start, pos))
+    if down {
+        let end = line_end(text, pos)
+        if end == text.len() { return end }
+        return offset_column(text, end + 1, col)
+    }
+    if start == 0 { return 0 }
+    offset_column(text, line_begin(text, start - 1), col)
+}
+
+fn navigate(mut s: State, key: ui.KeyIn, mods: ui.Mods) {
+    let i = s.current
+    let caret = s.notes[i].cursor
+    let (a, b) = selection(caret)
+    let pos = caret.head
+    let text = s.notes[i].body.clone()
+    match key {
+        .Backspace => {
+            if a == b { point_at(mut s.notes[i], advance(text, pos, false), true) }
+            replace_range(mut s, "")
+            return
+        }
+        .Delete => {
+            if a == b { point_at(mut s.notes[i], advance(text, pos, true), true) }
+            replace_range(mut s, "")
+            return
+        }
+        .Left => {
+            if mods.cmd { pos = line_begin(text, pos) }
+            else if a != b && !mods.shift { pos = a }
+            else { pos = advance(text, pos, false) }
+        }
+        .Right => {
+            if mods.cmd { pos = line_end(text, pos) }
+            else if a != b && !mods.shift { pos = b }
+            else { pos = advance(text, pos, true) }
+        }
+        .Up => pos = if mods.cmd { 0u64 } else { vertical(text, pos, false) }
+        .Down => pos = if mods.cmd { text.len() } else { vertical(text, pos, true) }
+        .Home => pos = line_begin(text, pos)
+        .End => pos = line_end(text, pos)
+        _ => return
+    }
+    point_at(mut s.notes[i], pos, mods.shift)
+}
+
+test "multiline selection, grapheme deletion and link refresh share one undo history" {
+    let s = State { notes: [note("A", "A.md", "Hi"), note("B", "B.md", "")] }
+    point_at(mut s.notes[0], 2, false)
+    replace_range(mut s, "\n[[B]]\né")
+    navigate(mut s, .Backspace, ui.Mods {})
+    assert s.notes[0].body == "Hi\n[[B]]\n"
+    assert s.notes[0].edges.len() == 1 && matches(s.notes[0], "[[b]]")
+    navigate(mut s, .Up, ui.Mods { shift: true })
+    replace_range(mut s, "there")
+    assert s.notes[0].body == "Hi\nthere" && s.notes[0].edges.len() == 0
+    history_step(mut s, false)
+    assert s.notes[0].body == "Hi\n[[B]]\n"
+}

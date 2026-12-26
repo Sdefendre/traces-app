@@ -2,6 +2,7 @@ namespace traces
 
 struct Note { title: str, path: str, body: str, saved: str, parts: Vec<str>, links: Vec<str>,
     root: str = "."
+    cursor: Caret = Caret {}
     undo: Vec<str> = [], redo: Vec<str> = []
     targets: Vec<Option<u64>> = []
     siblings: Vec<u64> = [], bridges: Vec<u64> = []
