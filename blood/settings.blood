@@ -21,10 +21,10 @@ struct WorkspacePrefs {
 }
 
 fn restore(mut s: State, data: str) -> bool {
-    let settings = std.json.decode<WorkspacePrefs>(data) catch { _ =>
+    let settings = std.json.decode<WorkspacePrefs>(data) catch { _ => {
         let legacy = std.json.decode<Preferences>(data) catch { _ => return false }
         WorkspacePrefs { editor: move legacy, left: 220.0, right: 220.0, low_power: false, node_scale: 1.0, edge_scale: 1.0, speed: 0.012 }
-    }
+    } }
     if !(settings.left >= 190.0 && settings.left <= 320.0 && settings.right >= 190.0 && settings.right <= 320.0) { return false }
     if !(settings.node_scale >= 0.5 && settings.node_scale <= 2.0 && settings.edge_scale >= 0.5 && settings.edge_scale <= 2.0 && settings.speed >= 0.005 && settings.speed <= 0.03) { return false }
     let prefs = settings.editor
