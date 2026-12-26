@@ -17,6 +17,10 @@ struct State {
     confirm: str = ""
     chat: Chat = Chat {}
     show_chat: bool = false
+    light: bool = false
+    show_files: bool = true
+    settings: bool = false
+    font_size: f32 = 15.0
     reading: bool = false
     show_graph: bool = false
     layout: Layout = .Galaxy
@@ -25,7 +29,7 @@ struct State {
     zoom: f32 = 1.0
     revision: u64 = 0
 }
-enum Msg { SetLayout(Layout), Shape, Pick(f32, f32), Preview, Undo, Redo, Insert(u64), Remove(u64), Name { value: str }, Rename, Folder, Archive, Prompt { value: str }, Model { value: str }, Send, Clear, ToggleChat, Poll, Quit, Graph, Rotate(f32), Zoom(f32), Reset, Flush(u64), Open(u64), Close(u64), New, Save, Append, Edit { line: u64, value: str }, Filter { value: str } }
+enum Msg { Files, Settings, Dismiss, Theme, Font(f32), SetLayout(Layout), Shape, Pick(f32, f32), Preview, Undo, Redo, Insert(u64), Remove(u64), Name { value: str }, Rename, Folder, Archive, Prompt { value: str }, Model { value: str }, Send, Clear, ToggleChat, Poll, Quit, Graph, Rotate(f32), Zoom(f32), Reset, Flush(u64), Open(u64), Close(u64), New, Save, Append, Edit { line: u64, value: str }, Filter { value: str } }
 
 fn note(title: str, path: str, text: str) -> Note {
     let parts = lines(text)
@@ -34,15 +38,33 @@ fn note(title: str, path: str, text: str) -> Note {
 }
 
 fn draw(s: State, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
+    let t = if s.light { ui.Theme.light() } else { ui.Theme.dark() }
     let base = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(20.0) })
     let panel = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(16.0), radius: 10.0 })
     let heading = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD) })
     let muted = v.style(ui.Style { color: .Some(t.muted) })
     let active = s.notes[s.current]
+    let cmd = ui.Mods { cmd: true }
+    v.key(.Char { ch: 'n' }, cmd, .New)
+    v.key(.Char { ch: 's' }, cmd, .Save)
+    v.key(.Char { ch: '1' }, cmd, .Files)
+    v.key(.Char { ch: '2' }, cmd, .Graph)
+    v.key(.Char { ch: '4' }, cmd, .ToggleChat)
+    v.key(.Escape, ui.Mods {}, .Dismiss)
     v.row("root", ui.Box { h: .Fill, style: base, gap: 16.0 }) { mut v =>
+        if !s.show_files { v.button("files-open", "Files", .Files) } else {
         v.col("vault", ui.Box { w: .Fixed(220.0), h: .Fill, gap: 12.0, style: panel }) { mut v =>
-            v.text("name", "Traces", heading)
+            v.row("header", ui.Box { gap: 8.0 }) { mut v =>
+                v.button("hide", "Files", .Files)
+                v.button("settings", "Settings", .Settings)
+            }
+            if s.settings {
+                v.button("theme", if s.light { "Dark mode" } else { "Light mode" }, .Theme)
+                v.row("font", ui.Box { gap: 6.0 }) { mut v =>
+                    v.button("smaller", "A−", .Font(-1.0))
+                    v.button("larger", "A+", .Font(1.0))
+                }
+            }
             v.field("query", "Search", s.query, ui.FieldSpec {}, |move val| .Filter { value: move val })
             v.button("new", "New note", .New)
             v.field("name-input", "Name", s.name, ui.FieldSpec {}, |move val| .Name { value: move val })
@@ -58,6 +80,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                     }
                 }
             }
+        }
         }
         v.col("note", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
             v.row("tabs", ui.Box { gap: 5.0 }) { mut v =>
@@ -79,11 +102,11 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                 v.button("save", if active.dirty { "Save *" } else { "Save" }, .Save)
             }
             if s.error != "" { v.text("error", s.error, muted) }
-            if s.show_graph { graph(s, mut v) } else if s.reading { preview(active, mut v) } else {
+            if s.show_graph { graph(s, mut v) } else if s.reading { preview(active, s.light, mut v) } else {
             v.scroll("editor${s.current}", ui.Box { h: .Fill, style: panel }) { mut v =>
                 for line in 0..active.parts.len() {
                     v.row("row$line", ui.Box { gap: 4.0 }) { mut v =>
-                    v.field("line$line", "Line ${line + 1}", active.parts[line], ui.FieldSpec {}, |move val| .Edit { line, value: move val })
+                    v.field("line$line", "Line ${line + 1}", active.parts[line], ui.FieldSpec { font: .Some(ui.Font.sized(s.font_size, ui.FACE_REGULAR)) }, |move val| .Edit { line, value: move val })
                     v.button("add$line", "+", .Insert(line + 1))
                     v.button("remove$line", "−", .Remove(line))
                     }
@@ -95,7 +118,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         }
         v.col("links", ui.Box { w: .Fixed(190.0), h: .Fill, style: panel, gap: 10.0 }) { mut v =>
             v.button("toggle-chat", if s.show_chat { "Links" } else { "Chat" }, .ToggleChat)
-            if s.show_chat { chat_panel(s.chat, mut v) } else {
+            if s.show_chat { chat_panel(s.chat, s.light, mut v) } else {
             v.text("out", "Links", heading)
             for i in 0..active.links.len() {
                 if active.targets[i] is .Some(j) {
@@ -131,6 +154,14 @@ fn update(mut s: State, move msg: Msg) needs { std.sys.Fs } {
         .Flush(_) => {}
         .Poll => {}
         .Quit => {}
+        .Files => s.show_files = !s.show_files
+        .Settings => s.settings = !s.settings
+        .Dismiss => { s.settings = false; s.confirm = "" }
+        .Theme => s.light = !s.light
+        .Font(delta) => {
+            let next = s.font_size + delta
+            if next >= 11.0 && next <= 24.0 { s.font_size = next }
+        }
         .Name { value } => s.name = move value
         .Rename => rename_active(mut s)
         .Folder => make_folder(mut s)

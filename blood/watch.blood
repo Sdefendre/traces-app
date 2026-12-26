@@ -124,8 +124,10 @@ fn desktop(mut s: State, initial: Vec<Stamp>) needs { std.sys.Fs, std.sys.Proces
         let worker = fork { watch_files(request, results, initial) }
         while runner.next(
             mut s,
-            { _state, mut sh =>
-                sh.window(.Main, "Traces Blood", 1120.0, 740.0)
+            { state, mut sh =>
+                let spec = ui.app.WindowSpec.standard(1120.0, 740.0)
+                if state.light { spec.theme = .Light }
+                sh.window_with(.Main, "Traces Blood", spec)
                 sh.every("refresh", std.time.millis(1200), .Poll)
                 sh.on_close(.Quit)
                 sh.on_quit(.Quit)

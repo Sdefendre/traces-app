@@ -18,8 +18,8 @@ fn fence_marker(text: str) -> str {
     ""
 }
 
-fn preview(item: Note, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
+fn preview(item: Note, light: bool, mut v: ui.View<Msg>) {
+    let t = if light { ui.Theme.light() } else { ui.Theme.dark() }
     let title = v.style(ui.Style { font: ui.Font.sized(24.0, ui.FACE_SEMIBOLD) })
     let sub = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD) })
     let normal = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_REGULAR) })

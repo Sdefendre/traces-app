@@ -3,7 +3,7 @@ namespace traces
 struct Vertex { point: ui.canvas.Pt, depth: f32 }
 
 fn graph(s: State, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
+    let t = if s.light { ui.Theme.light() } else { ui.Theme.dark() }
     v.row("layouts", ui.Box { gap: 6.0 }) { mut v =>
         v.button("galaxy", "Galaxy", .SetLayout(.Galaxy))
         v.button("terrain", "Terrain", .SetLayout(.Terrain))
