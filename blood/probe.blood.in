@@ -1,0 +1,30 @@
+    // Compiled into the disposable integration executable only.
+    let phase = std.sys.Env.var("TRACES_PROBE") ?? ""
+    if phase == "draft" {
+        update(mut state, .SelectAll)
+        update(mut state, .Write { value: "unsaved café [[Target]]" })
+        checkpoint(mut state)
+        if state.error != "" { return 11u8 }
+        // Enter the normal desktop loop. The test parent forcibly stops it.
+    } else if phase == "resume" {
+        if state.notes.len() != 2 || !state.notes[state.current].dirty { return 12u8 }
+        if state.notes[state.current].body != "unsaved café [[Target]]" { return 13u8 }
+        update(mut state, .Save)
+        checkpoint(mut state)
+        if state.error != "" { return 14u8 }
+        return 0u8
+    } else if phase == "transport" {
+        if state.notes.len() != 2 || state.error != "" { return 15u8 }
+        let turns: Vec<Turn> = [Turn { role: "user", content: "synthetic café" }]
+        state.chat.port = std.sys.Env.var("TRACES_PORT") ?? ""
+        let local = delivery(state, turns.clone())
+        let response = ask_local(local.request, local.port)
+        if response.content != "loopback OK" { return 16u8 }
+        for i in 5..8 {
+            state.chat.provider = i
+            let job = delivery(state, turns.clone())
+            let answer = run_agent(job)
+            if answer.content != provider_name(i) { return 17u8 }
+        }
+        return 0u8
+    } else { return 18u8 }

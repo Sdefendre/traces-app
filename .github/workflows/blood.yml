@@ -52,6 +52,25 @@ jobs:
           swift compare.swift --smoke
           ditto -c -k --keepParent "$bundle" TracesBlood-app-arm64.zip
           tar -czf TracesBlood-macOS-arm64.tar.gz TracesBlood
+      - name: Verify restart and transport boundaries in disposable build
+        working-directory: blood
+        run: |
+          scratch="$RUNNER_TEMP/traces-integration"
+          mkdir "$scratch"
+          cp *.blood *.h *.m fixture-cli.c integration.mjs probe.blood.in "$scratch/"
+          cd "$scratch"
+          python3 - <<'PY'
+          from pathlib import Path
+          main = Path("main.blood")
+          marker = "    provide { Account, Browser, ui.WindowHost,"
+          source = main.read_text()
+          assert source.count(marker) == 1
+          main.write_text(source.replace(marker, Path("probe.blood.in").read_text() + marker))
+          PY
+          clang fixture-cli.c -o fixture-cli
+          blood pkg lock
+          blood build --release -o Probe
+          node integration.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: TracesBlood
