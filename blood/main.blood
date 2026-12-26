@@ -4,6 +4,7 @@ struct Note { title: str, path: str, body: str, saved: str, parts: Vec<str>, lin
     undo: Vec<str> = [], redo: Vec<str> = []
     targets: Vec<Option<u64>> = []
     edges: Vec<u64> = []
+    status: str,
     title_key: str, path_key: str, searchable: str,
     dirty: bool = false, opened: bool = false, persisted: bool = true
 }
@@ -16,15 +17,18 @@ struct State {
     confirm: str = ""
     chat: Chat = Chat {}
     show_chat: bool = false
+    reading: bool = false
     show_graph: bool = false
     yaw: f32 = 0.0
     zoom: f32 = 1.0
     revision: u64 = 0
 }
-enum Msg { Undo, Redo, Insert(u64), Remove(u64), Name { value: str }, Rename, Folder, Archive, Prompt { value: str }, Model { value: str }, Send, Clear, ToggleChat, Poll, Quit, Graph, Rotate(f32), Zoom(f32), Reset, Flush(u64), Open(u64), Close(u64), New, Save, Append, Edit { line: u64, value: str }, Filter { value: str } }
+enum Msg { Preview, Undo, Redo, Insert(u64), Remove(u64), Name { value: str }, Rename, Folder, Archive, Prompt { value: str }, Model { value: str }, Send, Clear, ToggleChat, Poll, Quit, Graph, Rotate(f32), Zoom(f32), Reset, Flush(u64), Open(u64), Close(u64), New, Save, Append, Edit { line: u64, value: str }, Filter { value: str } }
 
 fn note(title: str, path: str, text: str) -> Note {
-    Note { title_key: normalized(title), path_key: normalized(path), searchable: normalized(text), title: title.clone(), path: path.clone(), parts: lines(text), saved: text.clone(), body: text.clone(), links: wiki(text) }
+    let parts = lines(text)
+    let status = statistics(text, parts.len())
+    Note { status: move status, title_key: normalized(title), path_key: normalized(path), searchable: normalized(text), title: title.clone(), path: path.clone(), parts: move parts, saved: text.clone(), body: text.clone(), links: wiki(text) }
 }
 
 fn draw(s: State, mut v: ui.View<Msg>) {
@@ -68,11 +72,12 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                 v.space()
                 v.button("undo", "Undo", .Undo)
                 v.button("redo", "Redo", .Redo)
+                v.button("preview", if s.reading { "Edit" } else { "Preview" }, .Preview)
                 v.button("mode", if s.show_graph { "Editor" } else { "Graph" }, .Graph)
                 v.button("save", if active.dirty { "Save *" } else { "Save" }, .Save)
             }
             if s.error != "" { v.text("error", s.error, muted) }
-            if s.show_graph { graph(s, mut v) } else {
+            if s.show_graph { graph(s, mut v) } else if s.reading { preview(active, mut v) } else {
             v.scroll("editor${s.current}", ui.Box { h: .Fill, style: panel }) { mut v =>
                 for line in 0..active.parts.len() {
                     v.row("row$line", ui.Box { gap: 4.0 }) { mut v =>
@@ -84,6 +89,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                 v.button("append", "Add line", .Append)
             }
             }
+            v.text("status", active.status, muted)
         }
         v.col("links", ui.Box { w: .Fixed(190.0), h: .Fill, style: panel, gap: 10.0 }) { mut v =>
             v.button("toggle-chat", if s.show_chat { "Links" } else { "Chat" }, .ToggleChat)
@@ -132,6 +138,7 @@ fn update(mut s: State, move msg: Msg) needs { std.sys.Fs } {
         .Model { value } => s.chat.model = move value
         .Prompt { value } => s.chat.prompt = move value
         .Clear => { if !s.chat.busy { s.chat.history = [] } }
+        .Preview => { s.reading = !s.reading; s.show_graph = false }
         .Graph => s.show_graph = !s.show_graph
         .Rotate(delta) => s.yaw += delta
         .Zoom(scale) => {
@@ -175,6 +182,7 @@ fn update(mut s: State, move msg: Msg) needs { std.sys.Fs } {
             s.current = s.notes.len()
             s.notes.push(move draft)
             rewire(mut s.notes)
+            s.reading = false
             s.show_graph = false
         }
         .Save => s.error = save(mut s.notes[s.current])

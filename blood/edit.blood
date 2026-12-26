@@ -5,6 +5,7 @@ fn index_text(mut item: Note, text: str) {
     item.searchable = normalized(text)
     item.body = text.clone()
     item.parts = lines(text)
+    item.status = statistics(text, item.parts.len())
     item.dirty = !item.persisted || item.saved != text
 }
 

@@ -104,12 +104,12 @@ fn find_link(table: Lookup, raw: str) -> Option<u64> {
     let qualified = link.contains("/") || stem(data[..end]) != ""
     if qualified {
         if table.paths.get_view("$key.md") is .Some(id) {
-            if id < table.missing { return .Some(id) }
+            if id < table.missing { return .Some(id.to_owned()) }
             return .None
         }
     }
     if table.titles.get_view(key) is .Some(id) {
-        if id < table.missing { return .Some(id) }
+        if id < table.missing { return .Some(id.to_owned()) }
     }
     .None
 }
