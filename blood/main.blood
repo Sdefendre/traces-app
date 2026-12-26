@@ -36,9 +36,12 @@ struct State {
     orbit_speed: f32 = 0.012
     low_power: bool = false
     spinning: bool = false
+    graph_start: bool = false
+    accent_edges: bool = false
     closed: Set<str> = Set.new<str>()
     show_files: bool = true
     prefs_path: str = ""
+    journal: str = ""
     settings: bool = false
     font_size: f32 = 15.0
     reading: bool = false
@@ -52,7 +55,7 @@ struct State {
     zoom: f32 = 1.0
     revision: u64 = 0
 }
-enum Msg { ToggleFind, Needle { value: str }, Replacement { value: str }, Find(bool), Replace(bool), NodeSize, LineWidth, Speed, Recover, Compose { text: str }, Transition, Hover(f32, f32), SignIn, Tools, ApproveTool, DiscardTool, ShareTool, ShowBrowser, TitleTimer(u64), Complete(u64), LowPower, Spin, Resize(bool, ui.DragEvent), Editor, Write { value: str }, Navigate(ui.KeyIn, ui.Mods), Place(u64, bool), Extend(u64), StopSelection, Paste, Copy(bool), SelectAll, Follow { target: str }, Collapse { path: str }, Provider, Files, Settings, Dismiss, Theme, Font(f32), SetLayout(Layout), Shape, Pick(f32, f32), Preview, Undo, Redo, Insert(u64), Remove(u64), Name { value: str }, Rename, Folder, Archive, Prompt { value: str }, Model { value: str }, Send, Clear, ToggleChat, Poll, Quit, Graph, Rotate(f32), Zoom(f32), Reset, Flush(u64), Open(u64), Close(u64), New, Save, Append, Edit { line: u64, value: str }, Filter { value: str } }
+enum Msg { GraphStart, AccentEdges, ToggleFind, Needle { value: str }, Replacement { value: str }, Find(bool), Replace(bool), NodeSize, LineWidth, Speed, Recover, Compose { text: str }, Transition, Hover(f32, f32), SignIn, Tools, ApproveTool, DiscardTool, ShareTool, ShowBrowser, TitleTimer(u64), Complete(u64), LowPower, Spin, Resize(bool, ui.DragEvent), Editor, Write { value: str }, Navigate(ui.KeyIn, ui.Mods), Place(u64, bool), Extend(u64), StopSelection, Paste, Copy(bool), SelectAll, Follow { target: str }, Collapse { path: str }, Provider, Files, Settings, Dismiss, Theme, Font(f32), SetLayout(Layout), Shape, Pick(f32, f32), Preview, Undo, Redo, Insert(u64), Remove(u64), Name { value: str }, Rename, Folder, Archive, Prompt { value: str }, Model { value: str }, Send, Clear, ToggleChat, Poll, Quit, Graph, Rotate(f32), Zoom(f32), Reset, Flush(u64), Open(u64), Close(u64), New, Save, Append, Edit { line: u64, value: str }, Filter { value: str } }
 
 fn note(title: str, path: str, text: str) -> Note {
     let parts = lines(text)
@@ -88,6 +91,8 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                     v.button("size", "Nodes", .NodeSize)
                     v.button("edges", "Lines", .LineWidth)
                 }
+                v.button("startup", if s.graph_start { "Start in graph" } else { "Start in last note" }, .GraphStart)
+                v.button("color", if s.accent_edges { "Accent lines" } else { "Muted lines" }, .AccentEdges)
                 v.button("speed", "Orbit speed", .Speed)
                 v.button("power", if s.low_power { "Low power ✓" } else { "Low power" }, .LowPower)
                 v.button("theme", if s.light { "Dark mode" } else { "Light mode" }, .Theme)
@@ -203,6 +208,8 @@ fn update(mut s: State, move msg: Msg) needs { std.sys.Fs } {
         .LineWidth => s.edge_scale = if s.edge_scale >= 2.0 { 0.5 } else { s.edge_scale + 0.5 }
         .Speed => s.orbit_speed = if s.orbit_speed >= 0.024 { 0.006 } else { s.orbit_speed * 2.0 }
         .LowPower => { s.low_power = !s.low_power; s.transition = 1.0 }
+        .GraphStart => s.graph_start = !s.graph_start
+        .AccentEdges => s.accent_edges = !s.accent_edges
         .Spin => s.spinning = !s.spinning
         .Resize(left, ev) => {
             if ev.kind is .Start { s.resize_start = if left { s.left_width } else { s.right_width } }
@@ -214,7 +221,7 @@ fn update(mut s: State, move msg: Msg) needs { std.sys.Fs } {
         }
         .Files => s.show_files = !s.show_files
         .Settings => s.settings = !s.settings
-        .Dismiss => { s.settings = false; s.confirm = "" }
+        .Dismiss => { s.finding = false; s.settings = false; s.confirm = "" }
         .Theme => s.light = !s.light
         .Font(delta) => {
             let next = s.font_size + delta
@@ -388,6 +395,11 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Cl
             if !restore(mut state, data) { return 3u8 }
         }
         state.prefs_path = file.clone()
+        if (std.sys.Env.var("TRACES_BLOOD_RECOVERY") ?? "") == "1" {
+            let dir = std.sys.Fs.stat(root) catch { _ => return 3u8 }
+            state.journal = "$profile/drafts-${dir.dev}-${dir.inode}.json"
+            if !resume_drafts(mut state) { return 3u8 }
+        }
     }
     provide { Account, Browser, ui.WindowHost, std.tasks.Tasks = std.tasks.PoolTasks } {
         desktop(mut state, initial)

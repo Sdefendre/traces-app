@@ -35,7 +35,7 @@ fn graph(s: State, mut v: ui.View<Msg>) {
             }
             }
             for dest in s.notes[i].edges {
-                let ink = if i == s.current || dest == s.current { t.accent } else { t.border }
+                let ink = if s.accent_edges || i == s.current || dest == s.current { t.accent } else { t.border }
                 c.line(points[i].point, points[dest].point, ui.canvas.StrokeStyle { width: s.edge_scale, ink })
             }
         }

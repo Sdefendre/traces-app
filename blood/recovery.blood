@@ -1,0 +1,67 @@
+namespace traces
+
+@derive(std.Json)
+struct DraftRecord { source: str, body: str }
+@derive(std.Json)
+struct Journal { drafts: Vec<DraftRecord> }
+
+// Never use a path from the journal as a write destination.
+fn resume_drafts(mut s: State) -> bool needs { std.sys.Fs } {
+    if s.journal == "" { return true }
+    let exists = std.sys.Fs.exists(s.journal) catch { _ => return false }
+    if !exists { return true }
+    let data = std.sys.Fs.read_text(s.journal) catch { _ => return false }
+    let records = std.json.decode<Journal>(data) catch { _ => return false }
+    for record in records.drafts {
+        let saved = false
+        for item in s.notes {
+            if item.persisted && item.path == record.source && item.body == record.body { saved = true; break }
+        }
+        if saved { continue }
+        let draft = fresh(s.notes)
+        draft.root = s.root.clone()
+        draft.persisted = false
+        index_text(mut draft, record.body)
+        let id = s.notes.len()
+        s.notes.push(move draft)
+        open_note(mut s, id)
+        s.show_graph = false
+        s.error = "Recovered unsaved text in a new tab."
+    }
+    if records.drafts.len() > 0 { rewire(mut s.notes) }
+    true
+}
+
+fn checkpoint(mut s: State) needs { std.sys.Fs } {
+    if s.journal == "" { return }
+    let drafts: Vec<DraftRecord> = []
+    for item in s.notes {
+        if item.dirty { drafts.push(DraftRecord { source: item.path.clone(), body: item.body.clone() }) }
+    }
+    let temp = "${s.journal}.tmp"
+    std.sys.write_text(temp, std.json.encode(Journal { drafts: move drafts })) catch { _ => {
+        s.error = "Cannot write recovery file."
+        return
+    } }
+    std.sys.Fs.rename(temp, s.journal) catch { _ => { s.error = "Cannot update recovery file." } }
+}
+
+test "recovery never overwrites changed originals or restores a clean save twice" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("A.md", "first")?
+        let s = State { notes: load_notes()?, journal: "drafts.json" }
+        change_body(mut s, "draft")
+        checkpoint(mut s)
+        assert s.error == ""
+        std.sys.write_text("A.md", "other")?
+        let t = State { notes: load_notes()?, journal: "drafts.json" }
+        assert resume_drafts(mut t)
+        assert t.current == 1 && t.notes[1].dirty && t.notes[1].body == "draft"
+        assert t.notes[0].body == "other"
+        update(mut t, .Save)
+        checkpoint(mut t)
+        assert t.error == "" && std.sys.Fs.read_text("A.md")? == "other"
+        let u = State { notes: load_notes()?, journal: "drafts.json" }
+        assert resume_drafts(mut u) && u.notes.len() == 2
+    }
+}

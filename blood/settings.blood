@@ -20,7 +20,47 @@ struct WorkspacePrefs {
     speed: f32
 }
 
+@derive(std.Json)
+struct SessionPrefs {
+    workspace: WorkspacePrefs
+    root: str
+    tabs: Vec<str>
+    spin: bool
+    accent_edges: bool
+    graph_start: bool
+    layout: u64
+    shape: u64
+    provider: u64
+    model: str
+}
+
 fn restore(mut s: State, data: str) -> bool {
+    let session = std.json.decode<SessionPrefs>(data) catch { _ => return restore_workspace(mut s, data) }
+    if session.layout > 3 || session.shape >= 5 || session.provider >= 9 { return false }
+    let workspace = session.workspace.clone()
+    if session.root != s.root { workspace.editor.last = "" }
+    if !restore_workspace(mut s, std.json.encode(workspace)) { return false }
+    s.spinning = session.spin
+    s.accent_edges = session.accent_edges
+    s.graph_start = session.graph_start
+    s.show_graph = session.graph_start
+    let modes: Vec<Layout> = [.Galaxy, .Terrain, .Cluster, .Particle]
+    s.layout = modes[session.layout]
+    s.shape = session.shape
+    s.last_shape = s.shape
+    s.chat.provider = session.provider
+    s.chat.model = session.model.clone()
+    if session.root == s.root {
+        let opened = Set.new<str>()
+        for path in session.tabs { let _ = opened.insert(path.clone()) }
+        for i in 0..s.notes.len() {
+            s.notes[i].opened = i == s.current || opened.contains(s.notes[i].path)
+        }
+    }
+    true
+}
+
+fn restore_workspace(mut s: State, data: str) -> bool {
     let settings = std.json.decode<WorkspacePrefs>(data) catch { _ => {
         let legacy = std.json.decode<Preferences>(data) catch { _ => return false }
         WorkspacePrefs { editor: move legacy, left: 220.0, right: 220.0, low_power: false, node_scale: 1.0, edge_scale: 1.0, speed: 0.012 }
@@ -54,8 +94,19 @@ fn preferences(s: State) -> str {
         light: s.light, size: s.font_size, model: if s.chat.provider == 0 { s.chat.model.clone() } else { "llama3.2" },
         files: s.show_files, last: s.notes[s.current].path.clone()
     }
-    std.json.encode(WorkspacePrefs { editor: move prefs, left: s.left_width, right: s.right_width,
-        low_power: s.low_power, node_scale: s.node_scale, edge_scale: s.edge_scale, speed: s.orbit_speed })
+    let workspace = WorkspacePrefs { editor: move prefs, left: s.left_width, right: s.right_width,
+        low_power: s.low_power, node_scale: s.node_scale, edge_scale: s.edge_scale, speed: s.orbit_speed }
+    let tabs: Vec<str> = []
+    for item in s.notes { if item.opened { tabs.push(item.path.clone()) } }
+    let mode = match s.layout {
+        .Galaxy => 0u64
+        .Terrain => 1u64
+        .Cluster => 2u64
+        .Particle => 3u64
+    }
+    std.json.encode(SessionPrefs { workspace: move workspace, root: s.root.clone(), tabs: move tabs,
+        spin: s.spinning, accent_edges: s.accent_edges, graph_start: s.graph_start, layout: mode,
+        shape: s.shape, provider: s.chat.provider, model: s.chat.model.clone() })
 }
 
 test "preferences restore only known paths and exclude note text and conversation" {
@@ -75,4 +126,26 @@ test "preferences restore only known paths and exclude note text and conversatio
     assert restore(mut s, r#"{"light":true,"size":14,"model":"local","files":true,"last":"A.md"}"#)
     assert s.current == 0 && s.node_scale == 1.0
     assert !restore(mut s, "invalid")
+}
+
+test "restoring tabs scopes paths to the selected root and leaves tools disabled" {
+    let s = State { root: "one", notes: [note("A", "A.md", ""), note("B", "B.md", "")],
+        graph_start: true, layout: .Particle, shape: 3, spinning: true }
+    open_note(mut s, 0)
+    open_note(mut s, 1)
+    s.chat.provider = 2
+    s.chat.model = "example"
+    s.chat.tools = true
+    let data = preferences(s)
+    let t = State { root: "one", notes: s.notes.clone() }
+    t.notes[0].opened = false
+    assert restore(mut t, data)
+    assert t.current == 1 && t.notes[0].opened && t.notes[1].opened
+    assert t.show_graph && t.spinning && t.layout == .Particle && t.shape == 3
+    assert !t.chat.tools && t.chat.provider == 2 && t.chat.model == "example"
+    t.root = "two"
+    t.current = 0
+    t.notes[1].opened = false
+    assert restore(mut t, data)
+    assert t.current == 0 && !t.notes[1].opened
 }

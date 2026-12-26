@@ -191,6 +191,7 @@ fn desktop(mut s: State, initial: Vec<Stamp>) needs { std.sys.Fs, std.sys.Proces
                 } else if msg is .Quit {
                     state.error = ""
                     update(mut state, .Flush(state.revision))
+                    checkpoint(mut state)
                     if state.error == "" && state.prefs_path != "" {
                         std.sys.write_text(state.prefs_path, preferences(state)) catch { _ => {
                             state.error = "Cannot save settings. Quit again to skip."
@@ -199,10 +200,13 @@ fn desktop(mut s: State, initial: Vec<Stamp>) needs { std.sys.Fs, std.sys.Proces
                     }
                     if state.error == "" { cmds.quit() }
                 } else {
+                    let sync = msg is .Save || msg is .New || msg is .Folder || msg is .Close(_) ||
+                        msg is .Rename || msg is .Archive || msg is .Recover || msg is .Flush(_) || msg is .TitleTimer(_)
                     let previous = state.revision
                     if msg is .Paste { clipboard(mut state, true, false) }
                     else if msg is .Copy(cut) { clipboard(mut state, false, cut) }
                     else { update(mut state, move msg) }
+                    if sync || previous != state.revision { checkpoint(mut state) }
                     if previous != state.revision {
                         cmds.after(std.time.millis(600), .Flush(state.revision))
                         cmds.after(std.time.millis(1500), .TitleTimer(state.revision))
