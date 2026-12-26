@@ -49,6 +49,10 @@ struct State {
     font_size: f32 = 15.0
     reading: bool = false
     show_graph: bool = false
+    graph_only: bool = false
+    hide_notes: bool = false
+    hide_right: bool = false
+    graph_width: f32 = 440.0
     layout: Layout = .Galaxy
     shape: u64 = 0
     last_shape: u64 = 0
@@ -58,7 +62,7 @@ struct State {
     zoom: f32 = 1.0
     revision: u64 = 0
 }
-enum Msg { ScrollNote(u64), RunVoice, SendVoice, RejectVoice, GraphStart, AccentEdges, ToggleFind, Needle { value: str }, Replacement { value: str }, Find(bool), Replace(bool), NodeSize, LineWidth, Speed, Recover, Compose { text: str }, Transition, Hover(f32, f32), SignIn, Tools, ApproveTool, DiscardTool, ShareTool, ShowBrowser, TitleTimer(u64), Complete(u64), LowPower, Spin, Resize(bool, ui.DragEvent), Editor, Write { value: str }, Navigate(ui.KeyIn, ui.Mods), Place(u64, bool), Extend(u64), StopSelection, Paste, Copy(bool), SelectAll, Follow { target: str }, Collapse { path: str }, Provider, Files, Settings, Dismiss, Theme, Font(f32), SetLayout(Layout), Shape, Pick(f32, f32), Preview, Undo, Redo, Insert(u64), Remove(u64), Name { value: str }, Rename, Folder, Archive, Prompt { value: str }, Model { value: str }, Send, Clear, ToggleChat, Poll, Quit, Graph, Rotate(f32), Zoom(f32), Reset, Flush(u64), Open(u64), Close(u64), New, Save, Append, Edit { line: u64, value: str }, Filter { value: str } }
+enum Msg { FullGraph, RightPanel, GraphResize(ui.DragEvent), ScrollNote(u64), RunVoice, SendVoice, RejectVoice, GraphStart, AccentEdges, ToggleFind, Needle { value: str }, Replacement { value: str }, Find(bool), Replace(bool), NodeSize, LineWidth, Speed, Recover, Compose { text: str }, Transition, Hover(f32, f32), SignIn, Tools, ApproveTool, DiscardTool, ShareTool, ShowBrowser, TitleTimer(u64), Complete(u64), LowPower, Spin, Resize(bool, ui.DragEvent), Editor, Write { value: str }, Navigate(ui.KeyIn, ui.Mods), Place(u64, bool), Extend(u64), StopSelection, Paste, Copy(bool), SelectAll, Follow { target: str }, Collapse { path: str }, Provider, Files, Settings, Dismiss, Theme, Font(f32), SetLayout(Layout), Shape, Pick(f32, f32, bool), Preview, Undo, Redo, Insert(u64), Remove(u64), Name { value: str }, Rename, Folder, Archive, Prompt { value: str }, Model { value: str }, Send, Clear, ToggleChat, Poll, Quit, Graph, Rotate(f32), Zoom(f32), Reset, Flush(u64), Open(u64), Close(u64), New, Save, Append, Edit { line: u64, value: str }, Filter { value: str } }
 
 fn note(title: str, path: str, text: str) -> Note {
     let parts = lines(text)
@@ -76,12 +80,26 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     let cmd = ui.Mods { cmd: true }
     v.key(.Char { ch: 'n' }, cmd, .New)
     v.key(.Char { ch: 's' }, cmd, .Save)
+    v.key(.Char { ch: '\\' }, cmd, .FullGraph)
     v.key(.Char { ch: '1' }, cmd, .Files)
     v.key(.Char { ch: '2' }, cmd, .Graph)
     v.key(.Char { ch: '3' }, cmd, .Editor)
     v.key(.Char { ch: '4' }, cmd, .ToggleChat)
     v.key(.Escape, ui.Mods {}, .Dismiss)
     let separator = v.style(ui.Style { bg: .Some(t.border), radius: 2.0 })
+    let reviewing = s.voice.ticket != 0 || (s.show_chat && (s.chat.pending is .Some(_) || s.chat.result != ""))
+    if s.graph_only && !reviewing {
+        v.col("full", ui.Box { h: .Fill, style: base }) { mut v =>
+            v.button("return", "Exit graph", .FullGraph)
+            graph(s, v.width() - 48.0, v.height() - 190.0, false, mut v)
+        }
+        return
+    }
+    let left_panel = if s.show_files { s.left_width } else { 62.0 }
+    let right_panel = if s.hide_right { 68.0 } else { s.right_width }
+    let middle = v.width() - left_panel - right_panel - 96.0
+    let split = s.show_graph && !reviewing && !s.hide_notes && middle >= s.graph_width + 430.0
+    let note_width = if split { middle - s.graph_width - 16.0 } else { middle }
     v.row("root", ui.Box { h: .Fill, style: base, gap: 6.0 }) { mut v =>
         if !s.show_files { v.button("files-open", "Files", .Files) } else {
         v.col("vault", ui.Box { w: .Fixed(s.left_width), h: .Fill, gap: 12.0, style: panel }) { mut v =>
@@ -117,6 +135,17 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         v.rect("left-width", ui.Box { w: .Fixed(4.0), h: .Fill, style: separator })
         v.on_drag(|ev: ui.DragEvent| -> Option<Msg> { .Some(.Resize(true, ev)) })
         }
+        if split {
+            v.col("graph-panel", ui.Box { w: .Fixed(s.graph_width), h: .Fill, gap: 8.0 }) { mut v =>
+                v.row("graph-actions", ui.Box {}) { mut v =>
+                    v.button("expand-graph", "Expand", .FullGraph)
+                    v.button("close-graph", "Hide graph", .Graph)
+                }
+                graph(s, s.graph_width, v.height() - 200.0, true, mut v)
+            }
+            v.rect("graph-width", ui.Box { w: .Fixed(4.0), h: .Fill, style: separator })
+            v.on_drag(|ev: ui.DragEvent| -> Option<Msg> { .Some(.GraphResize(ev)) })
+        }
         v.col("note", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
             v.row("tabs", ui.Box { gap: 5.0 }) { mut v =>
                 for i in 0..s.notes.len() {
@@ -133,7 +162,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                 v.button("undo", "Undo", .Undo)
                 v.button("redo", "Redo", .Redo)
                 v.button("preview", if s.reading { "Edit" } else { "Preview" }, .Preview)
-                v.button("mode", if s.show_graph { "Editor" } else { "Graph" }, .Graph)
+                v.button("mode", if split { "Hide graph" } else if s.show_graph { "Editor" } else { "Graph" }, .Graph)
                 v.button("save", if active.dirty { "Save *" } else { "Save" }, .Save)
             }
             if s.error != "" {
@@ -141,24 +170,32 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                 if active.dirty { v.button("recover", "Save draft as new note", .Recover) }
             }
             if s.voice.ticket != 0 {
-                voice_review(s.voice, v.width() - s.left_width - s.right_width - 96.0, mut v)
+                voice_review(s.voice, note_width, mut v)
             } else if s.show_chat && (s.chat.pending is .Some(_) || s.chat.result != "") {
-                let width = v.width() - s.left_width - s.right_width - 96.0
+                let width = note_width
                 tool_review(s.chat, width, mut v)
-            } else if s.show_graph { graph(s, mut v) } else if s.reading { preview(active, s.light, mut v) } else {
+            } else if s.show_graph && !split {
+                v.button("expand-graph", "Expand", .FullGraph)
+                graph(s, middle, v.height() - 290.0, false, mut v)
+            } else if s.reading { preview(active, s.light, mut v) } else {
                 if s.finding { find_bar(s, mut v) }
                 suggestions(s, mut v)
-                let left = if s.show_files { s.left_width } else { 62.0 }
-                let available = v.width() - left - s.right_width - 96.0
+                let available = note_width
                 document_view(active, s.composition, s.font_size, s.light, if available > 120.0 { available } else { 120.0 }, s.dragging, s.finding, mut v)
             }
             v.text("status", active.status, muted)
         }
+        if s.hide_right {
+            v.button("open-right", "Chat", .ToggleChat)
+        } else {
         v.rect("right-width", ui.Box { w: .Fixed(4.0), h: .Fill, style: separator })
         v.on_drag(|ev: ui.DragEvent| -> Option<Msg> { .Some(.Resize(false, ev)) })
         v.col("links", ui.Box { w: .Fixed(s.right_width), h: .Fill, style: panel, gap: 10.0 }) { mut v =>
             v.button("browser", "Voice & WebMCP", .ShowBrowser)
-            v.button("toggle-chat", if s.show_chat { "Links" } else { "Chat" }, .ToggleChat)
+            v.row("chat-actions", ui.Box { gap: 6.0 }) { mut v =>
+                v.button("toggle-chat", if s.show_chat { "Links" } else { "Chat" }, .ToggleChat)
+                v.button("hide-right", "Hide", .RightPanel)
+            }
             if s.show_chat { chat_panel(s.chat, s.light, mut v) } else {
             v.text("out", "Links", heading)
             for i in 0..active.links.len() {
@@ -173,6 +210,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                 }
             }
             }
+        }
         }
     }
 }
@@ -208,7 +246,19 @@ fn update(mut s: State, move msg: Msg) needs { std.sys.Fs } {
             if s.closed.contains(path) { let _ = s.closed.remove(path) }
             else { let _ = s.closed.insert(move path) }
         }
-        .Editor => { s.reading = false; s.show_graph = false }
+        .Editor => {
+            if s.graph_only { s.graph_only = false; s.show_graph = false; s.hide_notes = false }
+            else if s.show_graph && s.hide_notes { s.hide_notes = false; s.show_graph = false }
+            else { s.hide_notes = true; s.show_graph = true }
+        }
+        .RightPanel => { s.hide_right = true; s.show_chat = false }
+        .FullGraph => s.graph_only = !s.graph_only
+        .GraphResize(ev) => {
+            if ev.kind is .Start { s.resize_start = s.graph_width }
+            let width = s.resize_start + ev.dx
+            if ev.kind is .Cancel { width = s.resize_start }
+            s.graph_width = if width < 400.0 { 400.0 } else if width > 680.0 { 680.0 } else { width }
+        }
         .NodeSize => s.node_scale = if s.node_scale >= 2.0 { 0.5 } else { s.node_scale + 0.5 }
         .LineWidth => s.edge_scale = if s.edge_scale >= 2.0 { 0.5 } else { s.edge_scale + 0.5 }
         .Speed => s.orbit_speed = if s.orbit_speed >= 0.024 { 0.006 } else { s.orbit_speed * 2.0 }
@@ -226,7 +276,7 @@ fn update(mut s: State, move msg: Msg) needs { std.sys.Fs } {
         }
         .Files => s.show_files = !s.show_files
         .Settings => s.settings = !s.settings
-        .Dismiss => { s.finding = false; s.settings = false; s.confirm = "" }
+        .Dismiss => { s.graph_only = false; s.finding = false; s.settings = false; s.confirm = "" }
         .Theme => s.light = !s.light
         .Font(delta) => {
             let next = s.font_size + delta
@@ -272,12 +322,12 @@ fn update(mut s: State, move msg: Msg) needs { std.sys.Fs } {
                 s.chat.model = if s.chat.provider == 0 { "llama3.2" } else { "" }
             }
         }
-        .ToggleChat => s.show_chat = !s.show_chat
+        .ToggleChat => { s.graph_only = false; s.hide_right = false; s.show_chat = !s.show_chat }
         .Model { value } => s.chat.model = move value
         .Prompt { value } => s.chat.prompt = move value
         .Clear => { if !s.chat.busy { s.chat.history = [] } }
         .Preview => { s.reading = !s.reading; s.show_graph = false }
-        .Graph => s.show_graph = !s.show_graph
+        .Graph => { s.graph_only = false; s.hide_notes = false; s.show_graph = !s.show_graph }
         .SetLayout(mode) => { s.layout = mode; s.yaw = 0.0; s.zoom = 1.0 }
         .Shape => {
             s.last_shape = s.shape
@@ -292,10 +342,12 @@ fn update(mut s: State, move msg: Msg) needs { std.sys.Fs } {
             s.hover_path = ""
             if pick_note(s, x, y) is .Some(id) { s.hover_path = s.notes[id].path.clone() }
         }
-        .Pick(x, y) => {
+        .Pick(x, y, split) => {
             if pick_note(s, x, y) is .Some(i) {
                 open_note(mut s, i)
-                s.show_graph = false
+                s.graph_only = false
+                s.hide_notes = false
+                s.show_graph = split
             }
         }
         .Rotate(delta) => s.yaw += delta
@@ -355,6 +407,7 @@ fn update(mut s: State, move msg: Msg) needs { std.sys.Fs } {
         .Open(i) => open_note(mut s, i)
         .Close(i) => close_note(mut s, i)
         .New => {
+            s.graph_only = false
             let draft = fresh(s.notes)
             draft.path = sibling(s.notes[s.current].path, draft.path)
             draft.path_key = normalized(draft.path)

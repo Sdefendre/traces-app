@@ -188,6 +188,9 @@ window. A full replacement decision requires equivalent functionality.
 - Files has a collapsible tree for folders containing notes. Search exposes
   matching descendants. Saving a changed heading can rename the note after
   1.5 seconds. A collision leaves the existing paths intact.
+- Wide windows can display Files, Graph, Notes and Chat together. On smaller
+  windows Graph and Notes share the center. Command-\ expands Graph inside
+  the window and Escape restores the previous layout.
 - Side panels can be resized. The graph supports rotation and a low-power
   setting that suspends rotation and hides folder edges. Particle surfaces interpolate in 3D. Rendering and some settings differ from Electron.
 - Live sign-in, live API tool verification, live voice verification,

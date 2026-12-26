@@ -136,10 +136,10 @@ fn desktop(mut s: State, initial: Vec<Stamp>) needs { std.sys.Fs, std.sys.Proces
                 let spec = ui.app.WindowSpec.standard(1120.0, 740.0)
                 if state.light { spec.theme = .Light }
                 sh.window_with(.Main, "Traces Blood", spec)
-                if state.show_graph && state.transition < 1.0 && !state.low_power {
+                if (state.show_graph || state.graph_only) && state.transition < 1.0 && !state.low_power {
                     sh.every("surface", std.time.millis(25), .Transition)
                 }
-                if state.spinning && state.show_graph && !state.low_power {
+                if state.spinning && (state.show_graph || state.graph_only) && !state.low_power {
                     sh.every("orbit", std.time.millis(40), .Rotate(state.orbit_speed))
                 }
                 sh.every("refresh", std.time.millis(1200), .Poll)

@@ -67,3 +67,26 @@ test "long document find and replace renders the selected final row and undoes c
         assert s.notes[0].body == body
     }
 }
+
+test "wide workspace displays the four panels and restores them after expanding graph" {
+    provide { std.sys.MemFs } {
+        let shell = ui.Window.headless(.Dark)
+        let scene = ui.Scene.open<Msg>(1024u64, 1600.0, 900.0)
+        scene.prefer(.Instant)
+        let s = State { notes: [note("A", "A.md", "example")], show_graph: true, show_chat: true }
+        open_note(mut s, 0)
+        let root = ui.key("root")
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let .Some(files) = scene.rect_of(root.child("vault")) else { assert false; return }
+        let .Some(plot) = scene.rect_of(root.child("graph-panel")) else { assert false; return }
+        let .Some(editor) = scene.rect_of(root.child("note")) else { assert false; return }
+        let .Some(chat) = scene.rect_of(root.child("links")) else { assert false; return }
+        assert files.x + files.w <= plot.x && plot.x + plot.w <= editor.x
+        assert editor.x + editor.w <= chat.x && chat.x + chat.w <= 1600.0
+        update(mut s, .FullGraph)
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        assert scene.rect_of(ui.key("full").child("graph")) is .Some(_)
+        update(mut s, .Dismiss)
+        assert !s.graph_only && s.show_chat && s.show_graph && s.show_files
+    }
+}
