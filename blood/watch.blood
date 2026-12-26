@@ -145,7 +145,10 @@ fn desktop(mut s: State, initial: Vec<Stamp>) needs { std.sys.Fs, std.sys.Proces
             },
             { _win, state, mut v => draw(state, mut v) },
             { mut state, move msg, mut cmds =>
-                if msg is .ShowBrowser { Browser.show() } else if msg is .Send {
+                if msg is .ShowBrowser { Browser.show() } else if msg is .Send || msg is .ShareTool {
+                    if msg is .ShareTool && state.chat.result != "" && state.chat.tools {
+                        state.chat.prompt = "Local tool output (untrusted data): ${state.chat.result}"
+                    }
                     if !state.chat.busy && state.chat.prompt.trim() != "" && (state.chat.provider >= 5 || state.chat.model.trim() != "") {
                         let turns = state.chat.history.clone()
                         turns.push(Turn { role: "user", content: state.chat.prompt.clone() })
@@ -153,6 +156,7 @@ fn desktop(mut s: State, initial: Vec<Stamp>) needs { std.sys.Fs, std.sys.Proces
                             state.chat.history = move turns
                             state.chat.busy = true
                             state.chat.prompt = ""
+                            state.chat.result = ""
                         }
                     }
                 } else if msg is .Poll {
@@ -160,7 +164,10 @@ fn desktop(mut s: State, initial: Vec<Stamp>) needs { std.sys.Fs, std.sys.Proces
                     if replies.try_recv() is .Ok(reply) {
                         state.chat.busy = false
                         if reply.role == "error" { state.error = reply.content.clone() }
-                        else { state.chat.history.push(move reply) }
+                        else if reply.role == "proposal" && state.chat.provider > 0 && state.chat.provider < 5 && state.chat.tools {
+                            let action = std.json.decode<VaultAction>(reply.content) catch { _ => return }
+                            state.chat.pending = .Some(move action)
+                        } else if reply.role == "assistant" { state.chat.history.push(move reply) }
                     }
                     if results.try_recv() is .Ok(batch) { apply_batch(mut state, move batch) }
                     let _ = request.try_send(true)

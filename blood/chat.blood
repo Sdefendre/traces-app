@@ -8,6 +8,9 @@ struct ChatRequest { model: str, messages: Vec<Turn>, stream: bool = false }
 struct ChatResponse { message: Turn }
 
 struct Chat {
+    tools: bool = false
+    pending: Option<VaultAction> = .None
+    result: str = ""
     provider: u64 = 0
     model: str = "llama3.2"
     prompt: str = ""
@@ -26,6 +29,9 @@ fn chat_panel(chat: Chat, light: bool, mut v: ui.View<Msg>) {
     } else {
     v.field("model", "Model", chat.model, ui.FieldSpec {}, |move val| .Model { value: move val })
     }
+    if chat.provider > 0 && chat.provider < 5 {
+        v.button("tools", if chat.tools { "Note tools ✓" } else { "Note tools" }, .Tools)
+    }
     v.scroll("history", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
         for i in 0..chat.history.len() {
             let entry = chat.history[i]
@@ -34,10 +40,20 @@ fn chat_panel(chat: Chat, light: bool, mut v: ui.View<Msg>) {
             for j in 0..parts.len() { v.text("turn$i/$j", parts[j], body) }
         }
     }
+    if chat.pending is .Some(action) {
+        v.text("operation", action.operation, accent)
+        v.text("path", action.path, body)
+        v.button("approve", if action.operation == "delete" { "Archive" } else { "Run locally" }, .ApproveTool)
+        v.button("reject", "Reject", .DiscardTool)
+    } else if chat.result != "" {
+        v.button("share", "Send result", .ShareTool)
+        v.button("discard", "Discard", .DiscardTool)
+    } else {
     v.field("prompt", "Message", chat.prompt, ui.FieldSpec {}, |move val| .Prompt { value: move val })
     v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
         v.button("send", if chat.busy { "Waiting…" } else { "Send" }, .Send)
         v.button("clear", "Clear", .Clear)
+    }
     }
 }
 

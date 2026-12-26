@@ -42,7 +42,7 @@ struct State {
     zoom: f32 = 1.0
     revision: u64 = 0
 }
-enum Msg { ShowBrowser, TitleTimer(u64), Complete(u64), LowPower, Spin, Resize(bool, ui.DragEvent), Editor, Write { value: str }, Navigate(ui.KeyIn, ui.Mods), Place(u64, bool), Extend(u64), StopSelection, Paste, Copy(bool), SelectAll, Follow { target: str }, Collapse { path: str }, Provider, Files, Settings, Dismiss, Theme, Font(f32), SetLayout(Layout), Shape, Pick(f32, f32), Preview, Undo, Redo, Insert(u64), Remove(u64), Name { value: str }, Rename, Folder, Archive, Prompt { value: str }, Model { value: str }, Send, Clear, ToggleChat, Poll, Quit, Graph, Rotate(f32), Zoom(f32), Reset, Flush(u64), Open(u64), Close(u64), New, Save, Append, Edit { line: u64, value: str }, Filter { value: str } }
+enum Msg { Tools, ApproveTool, DiscardTool, ShareTool, ShowBrowser, TitleTimer(u64), Complete(u64), LowPower, Spin, Resize(bool, ui.DragEvent), Editor, Write { value: str }, Navigate(ui.KeyIn, ui.Mods), Place(u64, bool), Extend(u64), StopSelection, Paste, Copy(bool), SelectAll, Follow { target: str }, Collapse { path: str }, Provider, Files, Settings, Dismiss, Theme, Font(f32), SetLayout(Layout), Shape, Pick(f32, f32), Preview, Undo, Redo, Insert(u64), Remove(u64), Name { value: str }, Rename, Folder, Archive, Prompt { value: str }, Model { value: str }, Send, Clear, ToggleChat, Poll, Quit, Graph, Rotate(f32), Zoom(f32), Reset, Flush(u64), Open(u64), Close(u64), New, Save, Append, Edit { line: u64, value: str }, Filter { value: str } }
 
 fn note(title: str, path: str, text: str) -> Note {
     let parts = lines(text)
@@ -114,7 +114,10 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                 v.button("save", if active.dirty { "Save *" } else { "Save" }, .Save)
             }
             if s.error != "" { v.text("error", s.error, muted) }
-            if s.show_graph { graph(s, mut v) } else if s.reading { preview(active, s.light, mut v) } else {
+            if s.show_chat && (s.chat.pending is .Some(_) || s.chat.result != "") {
+                let width = v.width() - s.left_width - s.right_width - 96.0
+                tool_review(s.chat, width, mut v)
+            } else if s.show_graph { graph(s, mut v) } else if s.reading { preview(active, s.light, mut v) } else {
                 suggestions(s, mut v)
                 let left = if s.show_files { s.left_width } else { 62.0 }
                 let available = v.width() - left - s.right_width - 96.0
@@ -199,8 +202,28 @@ fn update(mut s: State, move msg: Msg) needs { std.sys.Fs } {
         .Archive => archive(mut s)
         .ShowBrowser => {}
         .Send => {}
+        .ShareTool => {}
+        .Tools => {
+            if !s.chat.busy {
+                s.chat.tools = !s.chat.tools
+                s.chat.pending = .None
+                s.chat.result = ""
+            }
+        }
+        .DiscardTool => { s.chat.pending = .None; s.chat.result = "" }
+        .ApproveTool => {
+            if s.chat.tools && s.chat.pending is .Some(action) {
+                let copy = action.clone()
+                s.chat.pending = .None
+                let output = tool_result(mut s, copy)
+                s.chat.result = std.json.encode(output)
+            }
+        }
         .Provider => {
             if !s.chat.busy {
+                s.chat.pending = .None
+                s.chat.result = ""
+                s.chat.tools = false
                 s.chat.provider = (s.chat.provider + 1) % 8
                 s.chat.history = []
                 s.chat.prompt = ""

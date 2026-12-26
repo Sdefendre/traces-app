@@ -13,7 +13,7 @@ fn agent_prompt(turns: Vec<Turn>) -> str {
 fn delivery(s: State, move turns: Vec<Turn>) -> Delivery needs { std.sys.Env } {
     let name = provider_name(s.chat.provider)
     let request = ChatRequest { model: s.chat.model.clone(), messages: move turns }
-    let job = Delivery { provider: name.clone(), request: move request, key: selected_key(name) }
+    let job = Delivery { tools: s.chat.tools, provider: name.clone(), request: move request, key: selected_key(name) }
     if !is_agent(name) { return move job }
     job.directory = s.root.clone()
     job.home = std.sys.Env.var("HOME") ?? ""

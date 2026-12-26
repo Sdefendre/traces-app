@@ -95,3 +95,21 @@ test "file tools require exact indexed paths, reject conflicts and archive rever
         assert std.sys.Fs.read_text("A.md")? == "external"
     }
 }
+
+fn tool_review(chat: Chat, width: f32, mut v: ui.View<Msg>) {
+    let text = chat.result.clone()
+    if chat.pending is .Some(action) {
+        text = "${action.operation} ${action.path}\n\n${action.text}"
+        if action.operation == "edit" { text.push("\n\nReplace with\n${action.replacement}") }
+    } else {
+        text = std.json.decode<str>(chat.result) catch { _ => chat.result.clone() }
+        text = "Share with ${provider_name(chat.provider)}\n\n$text"
+    }
+    let style = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_MONO) })
+    let rows = fragments(text, 9.0, if width > 120.0 { width } else { 120.0 })
+    v.scroll("review", ui.Box { h: .Fill }) { mut v =>
+        for i in 0..rows.len() {
+            v.text("review$i", slice_text(text, rows[i].start, rows[i].end), style)
+        }
+    }
+}

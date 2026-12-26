@@ -1,0 +1,79 @@
+namespace traces
+
+// Advertise a single operation per review. The schema is shared across providers.
+fn tool_payload(provider: str, body: str) -> str {
+    let schema = r#"{"type":"object","properties":{"operation":{"type":"string","enum":["list","search","read","write","edit","delete"]},"path":{"type":"string"},"text":{"type":"string"},"replacement":{"type":"string"}},"required":["operation","path","text","replacement"]}"#
+    let prefix = r#"{"name":"vault","description":"Request one user-reviewed Markdown operation. Use exact relative paths. New files must be root .md files. text is the query, full write content or unique old passage. replacement is the edited passage. Use empty strings for unused fields. Delete archives the note.","#
+    let args = if provider == "Anthropic" { "input_schema" } else { "parameters" }
+    let function_json = "$prefix\"$args\":$schema}"
+    let tools = if provider == "Anthropic" { function_json.clone() }
+        else if provider == "Google" { "{\"functionDeclarations\":[$function_json]}" }
+        else { "{\"type\":\"function\",\"function\":$function_json}" }
+    let base = slice_text(body, 0, body.len() - 1)
+    "$base,\"tools\":[$tools]}"
+}
+
+@derive(std.Json)
+struct FunctionSpec { name: str, arguments: str }
+@derive(std.Json)
+struct Invocation { function: FunctionSpec }
+@derive(std.Json)
+struct FunctionMessage { tool_calls: Vec<Invocation> }
+@derive(std.Json)
+struct FunctionChoice { message: FunctionMessage }
+@derive(std.Json)
+struct FunctionReply { choices: Vec<FunctionChoice> }
+@derive(std.Json)
+struct ClaudeTool { name: str, input: VaultAction }
+@derive(std.Json)
+struct ClaudeTools { content: Vec<ClaudeTool> }
+@derive(std.Json)
+struct GoogleTool { name: str, args: VaultAction }
+@derive(std.Json)
+struct GooglePart { functionCall: GoogleTool }
+@derive(std.Json)
+struct GoogleContent { parts: Vec<GooglePart> }
+@derive(std.Json)
+struct GoogleCandidate { content: GoogleContent }
+@derive(std.Json)
+struct GoogleTools { candidates: Vec<GoogleCandidate> }
+
+fn proposed_action(provider: str, data: str) -> Option<VaultAction> {
+    if provider == "Anthropic" {
+        let reply = std.json.decode<ClaudeTools>(data) catch { _ => return .None }
+        if reply.content.len() == 1 && reply.content[0].name == "vault" {
+            return .Some(reply.content[0].input.clone())
+        }
+        return .None
+    }
+    if provider == "Google" {
+        let reply = std.json.decode<GoogleTools>(data) catch { _ => return .None }
+        if reply.candidates.len() != 1 { return .None }
+        let parts = reply.candidates[0].content.parts
+        if parts.len() == 1 && parts[0].functionCall.name == "vault" {
+            return .Some(parts[0].functionCall.args.clone())
+        }
+        return .None
+    }
+    let reply = std.json.decode<FunctionReply>(data) catch { _ => return .None }
+    if reply.choices.len() != 1 { return .None }
+    let calls = reply.choices[0].message.tool_calls
+    if calls.len() != 1 || calls[0].function.name != "vault" { return .None }
+    let action = std.json.decode<VaultAction>(calls[0].function.arguments) catch { _ => return .None }
+    .Some(move action)
+}
+
+test "provider tool calls decode as proposals without invoking the filesystem" {
+    let args = r#"{"operation":"read","path":"A.md","text":"","replacement":""}"#
+    let quoted = std.json.encode(args)
+    let oa = "{\"choices\":[{\"message\":{\"tool_calls\":[{\"function\":{\"name\":\"vault\",\"arguments\":$quoted}}]}}]}"
+    let google = "{\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"name\":\"vault\",\"args\":$args}}]}}]}"
+    let claude = "{\"content\":[{\"type\":\"tool_use\",\"name\":\"vault\",\"input\":$args}]}"
+    for name in ["OpenAI", "xAI", "Google", "Anthropic"] {
+        let data = if name == "Google" { google.clone() } else if name == "Anthropic" { claude.clone() } else { oa.clone() }
+        let .Some(action) = proposed_action(name, data) else { assert false; return }
+        assert action.path == "A.md" && action.operation == "read"
+        assert proposed_action(name, "{}") is .None
+        assert tool_payload(name, r#"{"model":"mock"}"#).contains("vault")
+    }
+}
