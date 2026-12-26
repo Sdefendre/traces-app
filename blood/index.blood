@@ -75,24 +75,47 @@ fn wiki(data: [u8]) -> Vec<str> {
 fn normalized(text: str) -> str { std.text.lower(text) }
 
 // Qualified links resolve by path. Bare names are valid only when unique.
-fn resolve(notes: Vec<Note>, raw: str) -> Option<u64> {
+struct Lookup {
+    titles: Map<str, u64> = Map.new<str, u64>()
+    paths: Map<str, u64> = Map.new<str, u64>()
+    missing: u64
+}
+
+fn lookup(notes: Vec<Note>) -> Lookup {
+    let table = Lookup { missing: notes.len() }
+    for i in 0..notes.len() {
+        let id = if table.titles.contains(notes[i].title_key) { table.missing } else { i }
+        let _ = table.titles.insert(notes[i].title_key.clone(), id)
+        let path_id = if table.paths.contains(notes[i].path_key) { table.missing } else { i }
+        let _ = table.paths.insert(notes[i].path_key.clone(), path_id)
+    }
+    table
+}
+
+fn find_link(table: Lookup, raw: str) -> Option<u64> {
     let link = raw.trim()
     let name = target_name(link)
     let key = normalized(name)
     while key.starts_with("./") { key = key.strip_prefix("./") ?? "" }
     if key.starts_with("/") { key = key.strip_prefix("/") ?? "" }
     if key == "" { return .None }
-    let qualified = link.contains("/") || normalized(link).ends_with(".md")
-    let found: Option<u64> = .None
-    let ambiguous = false
-    for i in 0..notes.len() {
-        if qualified && notes[i].path_key == "$key.md" { return .Some(i) }
-        if notes[i].title_key == key {
-            if found is .Some(_) { ambiguous = true }
-            found = .Some(i)
+    let data: [u8] = link
+    let end = std.bytes.find_byte(data, 0, data.len(), 35)
+    let qualified = link.contains("/") || stem(data[..end]) != ""
+    if qualified {
+        if table.paths.get_view("$key.md") is .Some(id) {
+            if id < table.missing { return .Some(id) }
+            return .None
         }
     }
-    if ambiguous { .None } else { found }
+    if table.titles.get_view(key) is .Some(id) {
+        if id < table.missing { return .Some(id) }
+    }
+    .None
+}
+
+fn resolve(notes: Vec<Note>, raw: str) -> Option<u64> {
+    find_link(lookup(notes), raw)
 }
 
 fn matches(item: Note, query: str) -> bool {

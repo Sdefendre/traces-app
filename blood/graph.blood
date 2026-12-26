@@ -39,15 +39,26 @@ fn graph(s: State, mut v: ui.View<Msg>) {
 }
 
 fn refresh_edges(mut notes: Vec<Note>, id: u64) {
+    if notes[id].links.len() == 0 { notes[id].edges = []; notes[id].targets = []; return }
+    let table = lookup(notes)
+    wire_note(mut notes, id, table)
+}
+
+fn wire_note(mut notes: Vec<Note>, id: u64, table: Lookup) {
     let edges: Vec<u64> = []
+    let targets: Vec<Option<u64>> = []
     for link in notes[id].links {
-        if resolve(notes, link) is .Some(j) {
+        let dest = find_link(table, link)
+        targets.push(dest)
+        if dest is .Some(j) {
             if j != id { edges.push(j) }
         }
     }
+    notes[id].targets = move targets
     notes[id].edges = move edges
 }
 
 fn rewire(mut notes: Vec<Note>) {
-    for i in 0..notes.len() { refresh_edges(mut notes, i) }
+    let table = lookup(notes)
+    for i in 0..notes.len() { wire_note(mut notes, i, table) }
 }
