@@ -2,6 +2,7 @@ namespace traces
 
 // Search literal UTF-8 bytes. Only complete matches become caret endpoints.
 fn find_note(mut s: State, backward: bool) {
+    if s.pattern_search { pattern_action(mut s, backward, false, false); return }
     let id = s.current
     let (a, b) = selection(s.notes[id].cursor)
     let needle = s.needle
@@ -31,6 +32,7 @@ fn find_note(mut s: State, backward: bool) {
 fn replace_matches(mut s: State, all: bool) {
     let id = s.current
     if s.needle == "" { return }
+    if s.pattern_search { pattern_action(mut s, false, true, all); return }
     if !all {
         let (a, b) = selection(s.notes[id].cursor)
         if slice_text(s.notes[id].body, a, b) == s.needle {
@@ -59,6 +61,8 @@ fn replace_matches(mut s: State, all: bool) {
 fn find_bar(s: State, mut v: ui.View<Msg>) {
     v.row("find-row", ui.Box { gap: 4.0 }) { mut v =>
         v.field("needle", "Find", s.needle, ui.FieldSpec {}, |move val| .Needle { value: move val })
+        v.button("regex", if s.pattern_search { "Regex ✓" } else { "Regex" }, .PatternSearch)
+        v.describe_switch(s.pattern_search)
         v.button("prev", "Previous", .Find(true))
         v.button("next", "Next", .Find(false))
         v.button("done", "Done", .ToggleFind)
@@ -84,5 +88,69 @@ test "literal find wraps and replacement is one undoable edit with fresh edges" 
         s.needle = ""
         update(mut s, .Replace(true))
         assert s.notes[0].body == "é. é."
+    }
+}
+
+// Match the whole document so anchors and word boundaries retain their meaning.
+// Replacements are literal. Never insert into an empty match in a loop.
+fn pattern_action(mut s: State, backward: bool, replace: bool, all: bool) {
+    if s.needle == "" { return }
+    let matcher = regex.Matcher.compile(s.needle, regex.CompileOptions { budget: .Runtime }) catch { _ => {
+        s.error = "Invalid or unsupported expression."
+        return
+    } }
+    let id = s.current
+    let text = s.notes[id].body
+    let (a,b) = selection(s.notes[id].cursor)
+    let hits = regex.find_all(matcher, text)
+    if hits.len() == 0 { s.error = "No matches."; return }
+    let selected = if backward { hits.len() - 1 } else { 0u64 }
+    let found = false
+    let exact = false
+    let output = ""
+    let offset: u64 = 0
+    for i in 0..hits.len() {
+        let hit = hits.get(i)
+        if hit.lo == hit.hi { s.error = "Choose a pattern that matches nonempty text."; return }
+        if hit.lo == a && hit.hi == b { exact = true }
+        if (backward && hit.hi <= a) || (!backward && !found && hit.lo >= b) {
+            selected = i
+            found = true
+        }
+        if replace && all {
+            output.push(slice_text(text, offset, hit.lo))
+            output.push(s.replacement)
+            offset = hit.hi
+        }
+    }
+    if replace && all {
+        output.push(slice_text(text, offset, text.len()))
+        change_body(mut s, output)
+    } else if replace && exact {
+        let replacement = s.replacement.clone()
+        replace_range(mut s, replacement)
+    } else {
+        let hit = hits.get(selected)
+        s.notes[id].browsing = false
+        s.notes[id].cursor = Caret { anchor: hit.lo, head: hit.hi }
+    }
+}
+
+test "regex selection uses UTF-8 byte ranges and rejects invalid or empty matches" {
+    provide { std.sys.MemFs } {
+        let s = State { notes: [note("A","A.md","é a12 b34")], needle: "[a-z][0-9]+", replacement: "x", pattern_search: true }
+        update(mut s, .Find(false))
+        assert s.notes[0].cursor.anchor == 3 && s.notes[0].cursor.head == 6
+        update(mut s, .Find(true))
+        assert s.notes[0].cursor.head == 10
+        update(mut s, .Replace(true))
+        assert s.notes[0].body == "é x x"
+        update(mut s, .Undo)
+        s.needle = "("
+        update(mut s, .Replace(true))
+        assert s.error != ""
+        s.needle = "a*"
+        update(mut s, .Replace(true))
+        assert s.error != "" && s.notes[0].body == "é a12 b34"
     }
 }

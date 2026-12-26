@@ -22,6 +22,7 @@ struct State {
     query: str = ""
     spelling: Option<Spelling> = .None
     finding: bool = false
+    pattern_search: bool = false
     needle: str = ""
     replacement: str = ""
     error: str = ""
@@ -65,7 +66,7 @@ struct State {
     zoom: f32 = 1.0
     revision: u64 = 0
 }
-enum Msg { Remember, RestoreAccounts, ClearOnClose, Labels, AddAccount, SwitchAccount, Options, Favorite, Instructions { value: str }, Port { value: str }, ApiKey, Spell, Correct(u64), FullGraph, RightPanel, GraphResize(ui.DragEvent), ScrollNote(u64), RunVoice, SendVoice, RejectVoice, GraphStart, AccentEdges, ToggleFind, Needle { value: str }, Replacement { value: str }, Find(bool), Replace(bool), NodeSize, LineWidth, Speed, Recover, Compose { text: str }, Transition, Hover(f32, f32), SignIn, Tools, ApproveTool, DiscardTool, ShareTool, ShowBrowser, TitleTimer(u64), Complete(u64), LowPower, Spin, Resize(bool, ui.DragEvent), Editor, Write { value: str }, Navigate(ui.KeyIn, ui.Mods), Place(u64, bool), Extend(u64), StopSelection, Paste, Copy(bool), SelectAll, Follow { target: str }, Collapse { path: str }, Provider, Files, Settings, Dismiss, Theme, Font(f32), SetLayout(Layout), Shape, Pick(f32, f32, bool), Preview, Undo, Redo, Insert(u64), Remove(u64), Name { value: str }, Rename, Folder, Archive, Prompt { value: str }, Model { value: str }, Send, Clear, ToggleChat, Poll, Quit, Graph, Rotate(f32), Zoom(f32), Reset, Flush(u64), Open(u64), Close(u64), New, Save, Append, Edit { line: u64, value: str }, Filter { value: str } }
+enum Msg { PatternSearch, Remember, RestoreAccounts, ClearOnClose, Labels, AddAccount, SwitchAccount, Options, Favorite, Instructions { value: str }, Port { value: str }, ApiKey, Spell, Correct(u64), FullGraph, RightPanel, GraphResize(ui.DragEvent), ScrollNote(u64), RunVoice, SendVoice, RejectVoice, GraphStart, AccentEdges, ToggleFind, Needle { value: str }, Replacement { value: str }, Find(bool), Replace(bool), NodeSize, LineWidth, Speed, Recover, Compose { text: str }, Transition, Hover(f32, f32), SignIn, Tools, ApproveTool, DiscardTool, ShareTool, ShowBrowser, TitleTimer(u64), Complete(u64), LowPower, Spin, Resize(bool, ui.DragEvent), Editor, Write { value: str }, Navigate(ui.KeyIn, ui.Mods), Place(u64, bool), Extend(u64), StopSelection, Paste, Copy(bool), SelectAll, Follow { target: str }, Collapse { path: str }, Provider, Files, Settings, Dismiss, Theme, Font(f32), SetLayout(Layout), Shape, Pick(f32, f32, bool), Preview, Undo, Redo, Insert(u64), Remove(u64), Name { value: str }, Rename, Folder, Archive, Prompt { value: str }, Model { value: str }, Send, Clear, ToggleChat, Poll, Quit, Graph, Rotate(f32), Zoom(f32), Reset, Flush(u64), Open(u64), Close(u64), New, Save, Append, Edit { line: u64, value: str }, Filter { value: str } }
 
 fn note(title: str, path: str, text: str) -> Note {
     let parts = lines(text)
@@ -255,6 +256,7 @@ fn update(mut s: State, move msg: Msg) needs { std.sys.Fs } {
     if !(msg is .Archive) { s.confirm = "" }
     match msg {
         .TitleTimer(_) => {}
+        .PatternSearch => s.pattern_search = !s.pattern_search
         .ToggleFind => s.finding = !s.finding
         .Needle { value } => s.needle = move value
         .Replacement { value } => s.replacement = move value
