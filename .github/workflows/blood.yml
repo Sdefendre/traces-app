@@ -32,3 +32,11 @@ jobs:
         with:
           name: TracesBlood
           path: blood/TracesBlood
+      - name: Compare Apple Silicon desktop launches
+        working-directory: blood
+        run: |
+          curl -fsSL --retry 3 https://github.com/Sdefendre/traces-app/releases/download/v0.2.3/Traces-0.2.3-arm64-mac.zip -o old.zip
+          echo "a73b953726b1442228fcec8f8ab962f1fd2f8d0d798700340b1c001e82734166  old.zip" | shasum -a 256 -c -
+          ditto -x -k old.zip .
+          du -sk Traces.app TracesBlood
+          swift compare.swift

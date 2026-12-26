@@ -94,8 +94,8 @@ pub fn main() -> u8 needs { std.sys.Fs } {
     }
     if notes.len() == 0 { notes.push(note("Note 1", "")) }
     provide { ui.WindowHost } {
-        ui.run("Traces Blood", 1120.0, 740.0, State { notes: move notes }, draw,
-            |mut s, move msg, move cmds| { update(mut s, move msg); move cmds })
+        ui.app.run("Traces Blood", 1120.0, 740.0, State { notes: move notes }, draw,
+            |mut s, move msg, mut _cmds| { update(mut s, move msg) })
     }
 }
 
