@@ -1,0 +1,69 @@
+namespace hybrid
+
+extern service Pipes {
+    fn next() -> u64 = "traces_next"
+    fn read(mut data: [u8]) = "traces_read"
+    fn send(data: [u8]) = "traces_send"
+}
+
+@derive(std.Json)
+struct Edit { id: u64, text: str, active: bool }
+@derive(std.Json)
+struct Request {
+    edits: Vec<Edit>, search: bool, query: str
+    folders: Vec<Vec<u64>>, roots: Vec<Vec<u64>>
+}
+
+struct Slot { text: str = "", active: bool = false }
+
+// Ordered pairs use the current graph's node offsets. Search returns stable
+// cache slot IDs instead, so inserting a path never renumbers existing text.
+fn execute(mut cache: Vec<Slot>, request: Request) -> Vec<u64> {
+    for edit in request.edits {
+        while cache.len() <= edit.id { cache.push(Slot {}) }
+        cache[edit.id] = Slot { active: edit.active, text: edit.text.clone() }
+    }
+    let result: Vec<u64> = []
+    if request.search {
+        for i in 0..cache.len() {
+            if cache[i].active && (request.query == "" || cache[i].text.contains(request.query)) {
+                result.push(i)
+            }
+        }
+        return result
+    }
+    for group in request.folders {
+        for i in 0..group.len() {
+            for j in (i + 1)..group.len() {
+                result.push(group[i])
+                result.push(group[j])
+            }
+        }
+    }
+    for i in 0..request.roots.len() {
+        for j in (i + 1)..request.roots.len() {
+            for k in 0..3 {
+                if k >= request.roots[i].len() || k >= request.roots[j].len() { break }
+                result.push(request.roots[i][k])
+                result.push(request.roots[j][k])
+            }
+        }
+    }
+    result
+}
+
+pub fn main() -> u8 {
+    provide { Pipes, std.mem.Arena } {
+        let cache: Vec<Slot> = []
+        loop {
+            let size = Pipes.next()
+            if size == 0 { break }
+            let buf: [u8] = std.slice.new<u8>(size, 0u8)
+            Pipes.read(mut buf)
+            let request = std.json.decode<Request>(std.text.from_utf8_lossy(buf)) catch { _ => return 2u8 }
+            let result = execute(mut cache, request)
+            Pipes.send(std.json.encode(result))
+        }
+    }
+    0u8
+}

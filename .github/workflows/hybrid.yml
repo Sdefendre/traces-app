@@ -1,0 +1,26 @@
+name: Hybrid comparison
+on:
+  workflow_dispatch:
+  push:
+    branches: [rewrite/hybrid-desktop]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build Blood index
+        run: |
+          curl -fsSL --retry 3 https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-macos-arm64.tar.gz -o sdk.tar.gz
+          echo "f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355  sdk.tar.gz" | shasum -a 256 -c -
+          mkdir sdk
+          tar xzf sdk.tar.gz -C sdk
+          export PATH="$(dirname "$(find "$PWD/sdk" -type f -name blood | head -1)"):$PATH"
+          cd hybrid
+          blood pkg lock
+          blood build --release -o traces-index
+          node smoke.cjs
