@@ -172,7 +172,9 @@ fn desktop(mut s: State, initial: Vec<Stamp>) needs { std.sys.Fs, std.sys.Proces
                     if state.error == "" { cmds.quit() }
                 } else {
                     let previous = state.revision
-                    update(mut state, move msg)
+                    if msg is .Paste { clipboard(mut state, true, false) }
+                    else if msg is .Copy(cut) { clipboard(mut state, false, cut) }
+                    else { update(mut state, move msg) }
                     if previous != state.revision { cmds.after(std.time.millis(600), .Flush(state.revision)) }
                 }
             }

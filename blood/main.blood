@@ -35,7 +35,7 @@ struct State {
     zoom: f32 = 1.0
     revision: u64 = 0
 }
-enum Msg { Follow { target: str }, Collapse { path: str }, Provider, Files, Settings, Dismiss, Theme, Font(f32), SetLayout(Layout), Shape, Pick(f32, f32), Preview, Undo, Redo, Insert(u64), Remove(u64), Name { value: str }, Rename, Folder, Archive, Prompt { value: str }, Model { value: str }, Send, Clear, ToggleChat, Poll, Quit, Graph, Rotate(f32), Zoom(f32), Reset, Flush(u64), Open(u64), Close(u64), New, Save, Append, Edit { line: u64, value: str }, Filter { value: str } }
+enum Msg { Write { value: str }, Navigate(ui.KeyIn, ui.Mods), Place(f32, f32, bool), Paste, Copy(bool), SelectAll, Follow { target: str }, Collapse { path: str }, Provider, Files, Settings, Dismiss, Theme, Font(f32), SetLayout(Layout), Shape, Pick(f32, f32), Preview, Undo, Redo, Insert(u64), Remove(u64), Name { value: str }, Rename, Folder, Archive, Prompt { value: str }, Model { value: str }, Send, Clear, ToggleChat, Poll, Quit, Graph, Rotate(f32), Zoom(f32), Reset, Flush(u64), Open(u64), Close(u64), New, Save, Append, Edit { line: u64, value: str }, Filter { value: str } }
 
 fn note(title: str, path: str, text: str) -> Note {
     let parts = lines(text)
@@ -103,16 +103,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
             }
             if s.error != "" { v.text("error", s.error, muted) }
             if s.show_graph { graph(s, mut v) } else if s.reading { preview(active, s.light, mut v) } else {
-            v.scroll("editor${s.current}", ui.Box { h: .Fill, style: panel }) { mut v =>
-                for line in 0..active.parts.len() {
-                    v.row("row$line", ui.Box { gap: 4.0 }) { mut v =>
-                    v.field("line$line", "Line ${line + 1}", active.parts[line], ui.FieldSpec { font: .Some(ui.Font.sized(s.font_size, ui.FACE_REGULAR)) }, |move val| .Edit { line, value: move val })
-                    v.button("add$line", "+", .Insert(line + 1))
-                    v.button("remove$line", "−", .Remove(line))
-                    }
-                }
-                v.button("append", "Add line", .Append)
-            }
+                document_view(active, s.font_size, s.light, mut v)
             }
             v.text("status", active.status, muted)
         }
@@ -204,6 +195,18 @@ fn update(mut s: State, move msg: Msg) needs { std.sys.Fs } {
         }
         .Reset => { s.yaw = 0.0; s.zoom = 1.0 }
         .Filter { value } => s.query = normalized(value.trim())
+        .Paste => {}
+        .Copy(_) => {}
+        .Write { value } => replace_range(mut s, value)
+        .Navigate(key, mods) => navigate(mut s, key, mods)
+        .Place(x, y, extend) => {
+            let pos = document_offset(s.notes[s.current], s.font_size, x, y)
+            point_at(mut s.notes[s.current], pos, extend)
+        }
+        .SelectAll => {
+            s.notes[s.current].cursor.anchor = 0
+            s.notes[s.current].cursor.head = s.notes[s.current].body.len()
+        }
         .Undo => history_step(mut s, false)
         .Redo => history_step(mut s, true)
         .Insert(i) => {
