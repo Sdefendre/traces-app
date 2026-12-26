@@ -7,8 +7,7 @@ fn disk(root: str, relative: str) -> str {
     "$root/$relative"
 }
 
-fn choose_folder() -> Option<str> {
-    provide { ui.desktop.DesktopSys, ui.desktop.Host.Live } {
+fn choose_folder() -> Option<str> needs { ui.desktop.Host } {
         let selection = ui.desktop.open_files(ui.desktop.OpenFileOptions {
             title: .Some("Open Markdown folder"), prompt: .Some("Open"),
             can_choose_files: false, can_choose_directories: true
@@ -16,7 +15,6 @@ fn choose_folder() -> Option<str> {
         if selection is .Some(paths) {
             if paths.len() == 1 && paths[0].starts_with("/") { return .Some(paths[0].clone()) }
         }
-    }
     .None
 }
 

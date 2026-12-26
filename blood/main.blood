@@ -21,6 +21,7 @@ struct State {
     chat: Chat = Chat {}
     show_chat: bool = false
     light: bool = false
+    closed: Set<str> = Set.new<str>()
     show_files: bool = true
     prefs_path: str = ""
     settings: bool = false
@@ -33,7 +34,7 @@ struct State {
     zoom: f32 = 1.0
     revision: u64 = 0
 }
-enum Msg { Provider, Files, Settings, Dismiss, Theme, Font(f32), SetLayout(Layout), Shape, Pick(f32, f32), Preview, Undo, Redo, Insert(u64), Remove(u64), Name { value: str }, Rename, Folder, Archive, Prompt { value: str }, Model { value: str }, Send, Clear, ToggleChat, Poll, Quit, Graph, Rotate(f32), Zoom(f32), Reset, Flush(u64), Open(u64), Close(u64), New, Save, Append, Edit { line: u64, value: str }, Filter { value: str } }
+enum Msg { Collapse { path: str }, Provider, Files, Settings, Dismiss, Theme, Font(f32), SetLayout(Layout), Shape, Pick(f32, f32), Preview, Undo, Redo, Insert(u64), Remove(u64), Name { value: str }, Rename, Folder, Archive, Prompt { value: str }, Model { value: str }, Send, Clear, ToggleChat, Poll, Quit, Graph, Rotate(f32), Zoom(f32), Reset, Flush(u64), Open(u64), Close(u64), New, Save, Append, Edit { line: u64, value: str }, Filter { value: str } }
 
 fn note(title: str, path: str, text: str) -> Note {
     let parts = lines(text)
@@ -77,13 +78,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                 v.button("folder", "New folder", .Folder)
             }
             v.button("archive", if s.confirm == active.path { "Confirm archive" } else { "Archive" }, .Archive)
-            v.scroll("files", ui.Box { h: .Fill, gap: 6.0 }) { mut v =>
-                for i in 0..s.notes.len() {
-                    if matches(s.notes[i], s.query) {
-                        v.button("note$i", s.notes[i].path, .Open(i))
-                    }
-                }
-            }
+            browser(s, mut v)
         }
         }
         v.col("note", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
@@ -158,6 +153,10 @@ fn update(mut s: State, move msg: Msg) needs { std.sys.Fs } {
         .Flush(_) => {}
         .Poll => {}
         .Quit => {}
+        .Collapse { path } => {
+            if s.closed.contains(path) { let _ = s.closed.remove(path) }
+            else { let _ = s.closed.insert(move path) }
+        }
         .Files => s.show_files = !s.show_files
         .Settings => s.settings = !s.settings
         .Dismiss => { s.settings = false; s.confirm = "" }
@@ -248,7 +247,9 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Cl
     let root = std.sys.Env.var("TRACES_VAULT_DIR") ?? ""
     if root == "" {
         if (std.sys.Env.var("TRACES_SYNTHETIC_BENCH") ?? "") == "1" { return 2u8 }
-        root = choose_folder() ?? ""
+        provide { ui.desktop.DesktopSys, ui.desktop.Host.Live } {
+            root = choose_folder() ?? ""
+        }
         if root == "" { return 0u8 }
     } else {
         let selected = std.sys.Fs.stat(root) catch { _ => return 2u8 }

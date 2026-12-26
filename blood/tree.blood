@@ -1,0 +1,71 @@
+namespace traces
+
+struct Row {
+    label: str
+    path: str
+    folder: bool
+    id: u64
+}
+
+fn prefix_to(path: [u8], end: u64) -> str { std.text.from_utf8_lossy(path[..end]) }
+
+fn tree_rows(notes: Vec<Note>, closed: Set<str>, query: str) -> Vec<Row> {
+    let rows: Vec<Row> = []
+    let shown = Set.new<str>()
+    for i in 0..notes.len() {
+        if !matches(notes[i], query) { continue }
+        let path = notes[i].path
+        let bytes: [u8] = path
+        let start: u64 = 0
+        let indent = ""
+        let hidden = false
+        loop {
+            let end = std.bytes.find_byte(bytes, start, bytes.len(), 47)
+            if end == bytes.len() { break }
+            let dir = prefix_to(bytes, end + 1)
+            let collapsed = query == "" && closed.contains(dir)
+            if !shown.contains(dir) {
+                let _ = shown.insert(dir.clone())
+                let name = std.text.from_utf8_lossy(bytes[start..end])
+                let marker = if collapsed { "▸" } else { "▾" }
+                rows.push(Row { label: "$indent$marker $name", path: dir.clone(), folder: true, id: i })
+            }
+            if collapsed { hidden = true; break }
+            start = end + 1
+            indent.push("    ")
+        }
+        if !hidden {
+            rows.push(Row { label: "$indent${notes[i].title}", path: path.clone(), folder: false, id: i })
+        }
+    }
+    rows.sort_by(|a: Row, b: Row| -> std.Ordering { std.text.cmp(a.path, b.path) })
+    rows
+}
+
+fn browser(s: State, mut v: ui.View<Msg>) {
+    let rows = tree_rows(s.notes, s.closed, s.query)
+    v.scroll("files", ui.Box { h: .Fill, gap: 6.0 }) { mut v =>
+        for i in 0..rows.len() {
+            let row = rows[i]
+            if row.folder {
+                v.button("dir${row.path}", row.label, .Collapse { path: row.path.clone() })
+            } else {
+                v.button("file${row.path}", row.label, .Open(row.id))
+            }
+        }
+    }
+}
+
+test "file tree preserves nested collapse state across search and sorts new notes" {
+    provide { std.sys.MemFs } {
+        let s = State { notes: [note("B", "Work/Sub/B.md", "needle"), note("A", "Work/A.md", ""), note("C", "C.md", "")] }
+        let all = tree_rows(s.notes, s.closed, "")
+        assert all.len() == 5 && all[0].id == 2 && all[2].id == 1
+        update(mut s, .Collapse { path: "Work/" })
+        assert tree_rows(s.notes, s.closed, "").len() == 2
+        let hits = tree_rows(s.notes, s.closed, "needle")
+        assert hits.len() == 3 && hits[2].id == 0
+        update(mut s, .Collapse { path: "Work/" })
+        assert tree_rows(s.notes, s.closed, "").len() == 5
+    }
+}
