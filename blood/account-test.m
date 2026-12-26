@@ -45,6 +45,17 @@ int main(void) {
         }
         CFRelease(pub);
         CFRelease(key);
+        NSDictionary *first = @{@"access_token":@"synthetic", @"refresh_token":@"initial", @"expires_in":@3600};
+        activateSession(sessionRecord(first,@"c1",@"a",@"One",nil));
+        activateSession(sessionRecord(first,@"c2",@"b",@"Two",nil));
+        assert(traces_session_count() == 2);
+        NSDictionary *rotated = @{@"access_token":@"updated", @"refresh_token":@"rotated", @"expires_in":@3600};
+        activateSession(sessionRecord(rotated,@"c1",@"a",@"One",@"initial"));
+        assert([sessions[0][@"refresh"] isEqual:@"rotated"]);
+        assert([sessions[1][@"refresh"] isEqual:@"initial"]);
+        assert(!sessionRecord(@{@"access_token":@"invalid",@"expires_in":@30,@"scope":@"openid"},@"c",@"a",nil,nil));
+        traces_logout();
+        assert(traces_session_count() == 1 && !bearer);
         puts("Synthetic account checks passed");
     }
 }

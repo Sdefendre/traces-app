@@ -158,16 +158,17 @@ static NSDictionary *readCallback(int listener, NSString *state, NSString *regis
     return result;
 }
 
+#import "sessions.h"
+
 void traces_logout(void) {
-    generation++;
-    bearer = nil;
-    expiration = nil;
-    status = 0;
+    NSUInteger i = sessionIndex(activeSubject);
+    if (i != NSNotFound) [sessions removeObjectAtIndex:i];
+    detachSession();
 }
 
-void traces_login(void) {
-    if (status == 1) return;
-    traces_logout();
+static void loginWithRegistration(BOOL fresh) {
+    if (status == 1 || status == 3) return;
+    detachSession();
     status = -1;
     unsigned attempt = generation;
     NSString *state = randomValue(), *nonce = randomValue(), *verifier = randomValue();
@@ -188,7 +189,7 @@ void traces_login(void) {
         host = [@"urn:uuid:" stringByAppendingString:NSUUID.UUID.UUIDString.lowercaseString];
         [prefs setObject:host forKey:@"TracesBloodHost"];
     }
-    NSString *existing = [prefs stringForKey:@"TracesBloodClient"];
+    NSString *existing = fresh ? nil : [prefs stringForKey:@"TracesBloodClient"];
     NSMutableDictionary *args = [@{@"client_id":existing ?: dynamicClient,@"ext_agent_host_id":host,
         @"response_type":@"code",@"redirect_uri":uri,@"state":state,@"nonce":nonce,
         @"scope":@"openid profile email offline_access resource.invoke chatgpt.tokens.use.direct",
@@ -216,17 +217,20 @@ void traces_login(void) {
                         status = -1; return;
                     }
                     [prefs setObject:client forKey:@"TracesBloodClient"];
-                    bearer = [tokens[@"access_token"] dataUsingEncoding:NSUTF8StringEncoding];
-                    expiration = [NSDate dateWithTimeIntervalSinceNow:[tokens[@"expires_in"] doubleValue]];
-                    status = 2;
+                    NSDictionary *claims = object(decode([tokens[@"id_token"] componentsSeparatedByString:@"."][1]));
+                    activateSession(sessionRecord(tokens,client,string(claims[@"sub"]),string(claims[@"email"]),nil));
                 });
             });
         });
     });
 }
 
+void traces_login(void) { loginWithRegistration(NO); }
+void traces_add_account(void) { loginWithRegistration(YES); }
+uint64_t traces_session_count(void) { return sessions.count; }
+
 int32_t traces_account(void) {
-    if (status == 2 && expiration.timeIntervalSinceNow <= 0) traces_logout();
+    if (status == 2 && expiration.timeIntervalSinceNow <= 0) renewSession();
     return status;
 }
 uint64_t traces_token_size(void) { return traces_account() == 2 ? bearer.length : 0; }
