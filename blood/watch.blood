@@ -166,7 +166,7 @@ fn desktop(mut s: State, initial: Vec<Stamp>) needs { std.sys.Fs, std.sys.Proces
                         if reply.role == "error" { state.error = reply.content.clone() }
                         else if reply.role == "proposal" && state.chat.provider > 0 && state.chat.provider < 5 && state.chat.tools {
                             let action = std.json.decode<VaultAction>(reply.content) catch { _ => return }
-                            state.chat.pending = .Some(move action)
+                            stage_tool(mut state, move action)
                         } else if reply.role == "assistant" { state.chat.history.push(move reply) }
                     }
                     if results.try_recv() is .Ok(batch) { apply_batch(mut state, move batch) }

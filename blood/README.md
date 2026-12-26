@@ -51,6 +51,22 @@ Claude receive text over stdin. Grok receives the conversation as a command
 argument, which local process viewers can see. Missing configuration stops
 the request. Tests never launch agents.
 
+## Reviewing note tools
+
+For OpenAI, Anthropic, Google and xAI, enable **Note tools** to advertise
+one vault function. The supported operations are list, search, read, write,
+edit and delete. New files are limited to root Markdown notes. Edits require
+one matching passage. Delete moves the note to its hidden archive.
+
+The model can propose one action at a time. Review the operation in the main
+pane, then reject it or run it locally. Changing providers clears pending
+actions. A change to the reviewed note invalidates the proposal. The local
+result stays out of the conversation until **Send result**. This sends it
+as a user message to the current provider, which can incur charges.
+**Discard** drops the result, without reversing a completed local edit.
+Mixed text/tool replies and multiple parallel actions are unsupported.
+CLI agents run separately and do not use this review mechanism.
+
 ## Browser panel
 
 Use **Voice & WebMCP** in the app bundle. The standalone binary lacks the
@@ -138,7 +154,7 @@ window. A full replacement decision requires equivalent functionality.
 - Side panels can be resized. The graph supports rotation and a low-power
   setting that suspends rotation and hides folder edges. Particle transitions,
   settings coverage and rendering still differ from Electron.
-- Account sign-in, API-provider file tools, live voice verification, Grok voice,
+- Account sign-in, live API tool verification, live voice verification, Grok voice,
   end-to-end WebMCP agent verification,
   recovery, live CLI/provider validation and production distribution remain open.
 

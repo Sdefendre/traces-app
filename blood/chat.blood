@@ -9,6 +9,7 @@ struct ChatResponse { message: Turn }
 
 struct Chat {
     tools: bool = false
+    original: Option<str> = .None
     pending: Option<VaultAction> = .None
     result: str = ""
     provider: u64 = 0

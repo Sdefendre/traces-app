@@ -113,3 +113,43 @@ fn tool_review(chat: Chat, width: f32, mut v: ui.View<Msg>) {
         }
     }
 }
+
+fn tool_snapshot(s: State, path: str) -> Option<str> {
+    for item in s.notes {
+        if item.path == path { return .Some(item.body.clone()) }
+    }
+    .None
+}
+
+fn stage_tool(mut s: State, move action: VaultAction) {
+    s.chat.original = tool_snapshot(s, action.path)
+    s.chat.pending = .Some(move action)
+}
+
+test "rejecting, changing providers or changing a reviewed note cancels a write" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("A.md", "original")?
+        let s = State { notes: load_notes()? }
+        s.chat.provider = 1
+        s.chat.tools = true
+        let op = VaultAction { operation: "write", path: "A.md", text: "proposal", replacement: "" }
+        stage_tool(mut s, op.clone())
+        update(mut s, .DiscardTool)
+        update(mut s, .ApproveTool)
+        assert std.sys.Fs.read_text("A.md")? == "original"
+        stage_tool(mut s, op.clone())
+        update(mut s, .Provider)
+        assert s.chat.pending is .None && !s.chat.tools && s.chat.result == ""
+        s.chat.tools = true
+        stage_tool(mut s, op.clone())
+        std.sys.write_text("A.md", "external")?
+        s.notes = load_notes()?
+        update(mut s, .ApproveTool)
+        assert std.sys.Fs.read_text("A.md")? == "external"
+        assert s.chat.result == "" && s.error != ""
+        stage_tool(mut s, op.clone())
+        update(mut s, .ApproveTool)
+        assert std.sys.Fs.read_text("A.md")? == "proposal"
+        assert s.chat.history.len() == 0 && s.chat.result != ""
+    }
+}

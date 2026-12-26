@@ -206,22 +206,24 @@ fn update(mut s: State, move msg: Msg) needs { std.sys.Fs } {
         .Tools => {
             if !s.chat.busy {
                 s.chat.tools = !s.chat.tools
-                s.chat.pending = .None
+                s.chat.pending = .None; s.chat.original = .None
                 s.chat.result = ""
             }
         }
-        .DiscardTool => { s.chat.pending = .None; s.chat.result = "" }
+        .DiscardTool => { s.chat.pending = .None; s.chat.original = .None; s.chat.result = "" }
         .ApproveTool => {
             if s.chat.tools && s.chat.pending is .Some(action) {
                 let copy = action.clone()
-                s.chat.pending = .None
+                let changed = tool_snapshot(s, copy.path) != s.chat.original
+                s.chat.pending = .None; s.chat.original = .None
+                if changed { s.error = "Note changed during review."; return }
                 let output = tool_result(mut s, copy)
                 s.chat.result = std.json.encode(output)
             }
         }
         .Provider => {
             if !s.chat.busy {
-                s.chat.pending = .None
+                s.chat.pending = .None; s.chat.original = .None
                 s.chat.result = ""
                 s.chat.tools = false
                 s.chat.provider = (s.chat.provider + 1) % 8
