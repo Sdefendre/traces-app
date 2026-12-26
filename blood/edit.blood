@@ -58,3 +58,18 @@ test "nested vaults resolve qualified targets and preserve unsaved tabs" {
         assert std.sys.Fs.read_text("Day.md")? == "Revised"
     }
 }
+
+test "autosave ignores old timers and refreshes graph links" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("A.md", "original")?
+        std.sys.write_text("B.md", "target")?
+        let s = State { notes: load_notes()? }
+        update(mut s, .Edit { line: 0, value: "draft" })
+        update(mut s, .Edit { line: 0, value: "[[B]]" })
+        assert s.notes[0].edges.len() == 1 && s.notes[0].edges[0] == 1
+        update(mut s, .Flush(1))
+        assert std.sys.Fs.read_text("A.md")? == "original"
+        update(mut s, .Flush(2))
+        assert std.sys.Fs.read_text("A.md")? == "[[B]]"
+    }
+}

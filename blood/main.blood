@@ -1,6 +1,7 @@
 namespace traces
 
 struct Note { title: str, path: str, body: str, saved: str, parts: Vec<str>, links: Vec<str>,
+    edges: Vec<u64> = []
     title_key: str, path_key: str, searchable: str,
     dirty: bool = false, opened: bool = false, persisted: bool = true
 }
@@ -9,8 +10,12 @@ struct State {
     current: u64 = 0
     query: str = ""
     error: str = ""
+    show_graph: bool = false
+    yaw: f32 = 0.0
+    zoom: f32 = 1.0
+    revision: u64 = 0
 }
-enum Msg { Open(u64), Close(u64), New, Save, Append, Edit { line: u64, value: str }, Filter { value: str } }
+enum Msg { Graph, Rotate(f32), Zoom(f32), Reset, Flush(u64), Open(u64), Close(u64), New, Save, Append, Edit { line: u64, value: str }, Filter { value: str } }
 
 fn note(title: str, path: str, text: str) -> Note {
     Note { title_key: normalized(title), path_key: normalized(path), searchable: normalized(text), title: title.clone(), path: path.clone(), parts: lines(text), saved: text.clone(), body: text.clone(), links: wiki(text) }
@@ -49,14 +54,17 @@ fn draw(s: State, mut v: ui.View<Msg>) {
             v.row("toolbar", ui.Box { align: .Center }) { mut v =>
                 v.text("title", active.title, heading)
                 v.space()
+                v.button("mode", if s.show_graph { "Editor" } else { "Graph" }, .Graph)
                 v.button("save", if active.dirty { "Save *" } else { "Save" }, .Save)
             }
             if s.error != "" { v.text("error", s.error, muted) }
+            if s.show_graph { graph(s, mut v) } else {
             v.scroll("editor${s.current}", ui.Box { h: .Fill, style: panel }) { mut v =>
                 for line in 0..active.parts.len() {
                     v.field("line$line", "Line ${line + 1}", active.parts[line], ui.FieldSpec {}, |move val| .Edit { line, value: move val })
                 }
                 v.button("append", "Add line", .Append)
+            }
             }
         }
         v.col("links", ui.Box { w: .Fixed(190.0), h: .Fill, style: panel, gap: 10.0 }) { mut v =>
@@ -68,8 +76,8 @@ fn draw(s: State, mut v: ui.View<Msg>) {
             }
             v.text("in", "Backlinks", heading)
             for j in 0..s.notes.len() {
-                for link in s.notes[j].links {
-                    if resolve(s.notes, link) == Option.Some(s.current) { v.button("back$j", s.notes[j].title, .Open(j)); break }
+                for dest in s.notes[j].edges {
+                    if dest == s.current { v.button("back$j", s.notes[j].title, .Open(j)); break }
                 }
             }
         }
@@ -77,17 +85,40 @@ fn draw(s: State, mut v: ui.View<Msg>) {
 }
 
 fn update(mut s: State, move msg: Msg) needs { std.sys.Fs } {
+    if msg is .Flush(stamp) {
+        if stamp == s.revision {
+            for id in 0..s.notes.len() {
+                if s.notes[id].dirty {
+                    let error = save(mut s.notes[id])
+                    if error != "" { s.error = error }
+                }
+            }
+        }
+        return
+    }
     s.error = ""
     match msg {
+        .Flush(_) => {}
+        .Graph => s.show_graph = !s.show_graph
+        .Rotate(delta) => s.yaw += delta
+        .Zoom(scale) => {
+            let value = s.zoom * scale
+            if value >= 0.25 && value <= 4.0 { s.zoom = value }
+        }
+        .Reset => { s.yaw = 0.0; s.zoom = 1.0 }
         .Filter { value } => s.query = normalized(value.trim())
         .Append => {
             let body = "${s.notes[s.current].body}\n"
             index_text(mut s.notes[s.current], body)
+            refresh_edges(mut s.notes, s.current)
+            s.revision += 1
         }
         .Edit { line, value } => {
             s.notes[s.current].parts[line] = move value
             let body = join(s.notes[s.current].parts)
             index_text(mut s.notes[s.current], body)
+            refresh_edges(mut s.notes, s.current)
+            s.revision += 1
         }
         .Open(i) => open_note(mut s, i)
         .Close(i) => close_note(mut s, i)
@@ -98,6 +129,8 @@ fn update(mut s: State, move msg: Msg) needs { std.sys.Fs } {
             draft.opened = true
             s.current = s.notes.len()
             s.notes.push(move draft)
+            rewire(mut s.notes)
+            s.show_graph = false
         }
         .Save => s.error = save(mut s.notes[s.current])
     }
@@ -109,10 +142,15 @@ pub fn main() -> u8 needs { std.sys.Fs } {
         notes.push(note("Note 1", "Note 1.md", ""))
         notes[0].persisted = false
     }
+    rewire(mut notes)
     notes[0].opened = true
     provide { ui.WindowHost } {
         ui.app.run("Traces Blood", 1120.0, 740.0, State { notes: move notes }, draw,
-            |mut s, move msg, mut _cmds| { update(mut s, move msg) })
+            |mut s, move msg, mut cmds| {
+                let previous = s.revision
+                update(mut s, move msg)
+                if previous != s.revision { cmds.after(std.time.millis(600), .Flush(s.revision)) }
+            })
     }
 }
 
