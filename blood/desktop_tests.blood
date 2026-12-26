@@ -83,10 +83,16 @@ test "wide workspace displays the four panels and restores them after expanding 
         let .Some(chat) = scene.rect_of(root.child("links")) else { assert false; return }
         assert files.x + files.w <= plot.x && plot.x + plot.w <= editor.x
         assert editor.x + editor.w <= chat.x && chat.x + chat.w <= 1600.0
-        update(mut s, .FullGraph)
+        scene.input_with(mut s, .Key { key: .Char { ch: '\\' }, mods: ui.Mods { cmd: true } }, draw, dispatch_test)
+        assert s.graph_only
         let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
-        assert scene.rect_of(ui.key("full").child("graph")) is .Some(_)
-        update(mut s, .Dismiss)
+        let .Some(full) = scene.rect_of(ui.key("full")) else { assert false; return }
+        assert full.w >= 1500.0
+        let .Some(canvas) = scene.rect_of(ui.key("full").child("graph")) else { assert false; return }
+        assert canvas.w >= 1500.0 && canvas.h >= 700.0
+        scene.input_with(mut s, .Key { key: .Escape, mods: ui.Mods {} }, draw, dispatch_test)
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        assert scene.rect_of(root.child("graph-panel")) is .Some(_)
         assert !s.graph_only && s.show_chat && s.show_graph && s.show_files
     }
 }
