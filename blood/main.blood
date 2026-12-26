@@ -19,6 +19,7 @@ struct State {
     show_chat: bool = false
     light: bool = false
     show_files: bool = true
+    prefs_path: str = ""
     settings: bool = false
     font_size: f32 = 15.0
     reading: bool = false
@@ -253,6 +254,15 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Cl
     }
     notes[0].opened = true
     let state = State { notes: move notes }
+    let profile = std.sys.Env.var("TRACES_BLOOD_PROFILE") ?? ""
+    if profile != "" {
+        let file = "$profile/traces-blood.json"
+        if std.sys.Fs.exists(file) ?? true {
+            let data = std.sys.Fs.read_text(file) catch { _ => return 3u8 }
+            if !restore(mut state, data) { return 3u8 }
+        }
+        state.prefs_path = file.clone()
+    }
     provide { ui.WindowHost, std.tasks.Tasks = std.tasks.PoolTasks } {
         desktop(mut state, initial)
     }

@@ -1,7 +1,7 @@
 # Traces Blood comparison
 
 This is an Apple Silicon prototype on the rewrite branch. The desktop source is
-Blood. Swift is used only by the external timing harness. The production app
+Blood. Swift and Node are used only by external comparison harnesses. The production app
 and installer are unchanged.
 
 ## Try it with disposable notes
@@ -16,14 +16,51 @@ scratch="$(mktemp -d)"
 cd "$scratch"
 printf 'First page\n[[Design]]\n' > Overview.md
 printf 'Review [[Overview]]\n' > Design.md
-"$app"
+TRACES_VAULT_DIR="$PWD" "$app"
 ```
 
-The working directory is the vault. Use synthetic notes only. Save explicitly
-before quitting. The app reads top-level Markdown files, supports one field
-per line, appending lines, creating numbered notes, search, links and
-backlinks. Save checks for conflicting text on disk. There is no general
-protection against external deletions, renames, or simultaneous writers.
+The working directory and TRACES_VAULT_DIR must refer to the same directory.
+Use disposable synthetic notes only. The app scans nested Markdown files,
+watches for changes on a background task, and autosaves after 600 ms.
+Archive moves the note to a hidden sibling named `.Title.md.archived`.
+Restore manually by moving it back to its original name while the app is closed.
+Save compares the last saved text with the file on disk and refuses conflicts.
+There is no atomic protection against simultaneous writers or path substitution.
+For optional persistence, point TRACES_BLOOD_PROFILE at a separate empty
+scratch directory. On normal quit the app stores the last relative path,
+theme, font size, Files visibility and model in traces-blood.json. Omit
+the variable to run without settings files.
+Chat sends the conversation to local Ollama only when you press Send.
+
+## Cloud reproduction
+
+On an Apple Silicon GitHub runner, use the branch workflow in
+`.github/workflows/blood.yml`. A push changing Blood files runs tests and a
+window smoke check. Include `[compare]` in the commit message for timings.
+The workflow verifies the two download digests before extraction. With
+the pinned SDK on PATH, in this directory, run
+
+```sh
+blood --version
+blood pkg lock
+blood check --all-errors
+blood test
+blood build --release -o TracesBlood
+swift compare.swift --smoke
+# Extract the verified v0.2.3 arm64 zip here before the next two commands.
+node index-compare.cjs
+swift compare.swift
+```
+
+The Node harness launches the published Electron executable in Node mode
+and loads its packaged vault worker. It compares that worker with the native
+executable's headless index mode. It checks the full set of wiki edges and
+all 50 search result sets against a generated oracle for 256 and 2,048 notes.
+Results exclude process startup. Cold index includes launching Electron's
+worker and building its additional folder relationships. Blood computes only
+wiki edges. Warm search includes worker messaging on Electron. The fixtures
+exercise fenced and inline code, mixed case, Unicode and literal punctuation.
+They do not establish general Markdown, Unicode or UI parity.
 
 ## Compare
 
@@ -43,11 +80,15 @@ window. A full replacement decision requires equivalent functionality.
 
 ## Remaining work
 
-- Nested vaults, folder selection, rename/delete, automatic saving, recovery,
-  external file watching, and incremental background indexing.
-- Full Markdown editor, tabs, Unicode search, path resolution, and 3D graph.
-- Assistant, voice, provider sign-in, local agents, secure settings, and WebMCP.
-- Accessibility and platform verification, installers and release signing.
+- The native editor uses line fields. Block preview, tabs, undo/redo, cached
+  search, reading stats and wiki navigation cover only part of CodeMirror's behavior.
+- The four graph layouts use a perspective canvas. Rendering, interaction,
+  particle transitions and folder relationships differ from the release.
+- Full file tree, vault chooser, full preferences, flexible panel layout,
+  recovery and accessibility testing remain open.
+- Remote providers, account authentication, tool calls, CLI agents, realtime
+  voice and WebMCP remain open. No live provider calls were made during tests.
+- No signed installer, updater or production migration is included.
 
 ## Initial measurements
 

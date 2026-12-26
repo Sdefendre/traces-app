@@ -1,0 +1,48 @@
+namespace traces
+
+@derive(std.Json)
+struct Preferences {
+    light: bool
+    size: f32
+    model: str
+    files: bool
+    last: str
+}
+
+fn restore(mut s: State, data: str) -> bool {
+    let prefs = std.json.decode<Preferences>(data) catch { _ => return false }
+    if !(prefs.size >= 11.0 && prefs.size <= 24.0) { return false }
+    s.light = prefs.light
+    s.font_size = prefs.size
+    s.chat.model = prefs.model.clone()
+    s.show_files = prefs.files
+    for i in 0..s.notes.len() {
+        if s.notes[i].path == prefs.last {
+            s.notes[s.current].opened = false
+            open_note(mut s, i)
+            break
+        }
+    }
+    true
+}
+
+fn preferences(s: State) -> str {
+    std.json.encode(Preferences {
+        light: s.light, size: s.font_size, model: s.chat.model.clone(),
+        files: s.show_files, last: s.notes[s.current].path.clone()
+    })
+}
+
+test "preferences restore only known paths and exclude note text and conversation" {
+    let s = State { notes: [note("A", "A.md", "private body"), note("B", "B.md", "")] }
+    s.chat.prompt = "private prompt"
+    s.light = true
+    open_note(mut s, 1)
+    let data = preferences(s)
+    assert !data.contains("private")
+    s.light = false
+    open_note(mut s, 0)
+    assert restore(mut s, data)
+    assert s.current == 1 && s.light
+    assert !restore(mut s, "invalid")
+}

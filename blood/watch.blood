@@ -155,6 +155,12 @@ fn desktop(mut s: State, initial: Vec<Stamp>) needs { std.sys.Fs, std.sys.Proces
                 } else if msg is .Quit {
                     state.error = ""
                     update(mut state, .Flush(state.revision))
+                    if state.error == "" && state.prefs_path != "" {
+                        std.sys.write_text(state.prefs_path, preferences(state)) catch { _ => {
+                            state.error = "Cannot save settings. Quit again to skip."
+                            state.prefs_path = ""
+                        } }
+                    }
                     if state.error == "" { cmds.quit() }
                 } else {
                     let previous = state.revision
