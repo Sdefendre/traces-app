@@ -12,6 +12,7 @@ fn change_body(mut s: State, text: str) {
     index_text(mut s.notes[id], text)
     refresh_edges(mut s.notes, id)
     s.revision += 1
+    s.notes[id].title_revision = s.revision
 }
 
 fn history_step(mut s: State, forward: bool) {
@@ -33,6 +34,7 @@ fn history_step(mut s: State, forward: bool) {
     index_text(mut s.notes[id], text)
     refresh_edges(mut s.notes, id)
     s.revision += 1
+    s.notes[id].title_revision = s.revision
 }
 
 test "line history is local to a tab and survives save" {

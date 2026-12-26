@@ -1,0 +1,105 @@
+namespace traces
+
+fn heading(item: Note) -> str {
+    let fence = ""
+    for line in item.parts {
+        let marker = fence_marker(line.trim())
+        if marker != "" {
+            if fence == "" { fence = marker.clone() }
+            else if marker == fence { fence = "" }
+            continue
+        }
+        if fence != "" || !line.starts_with("# ") { continue }
+        let name = line.strip_prefix("# ") ?? ""
+        let invalid: Vec<str> = ["<", ">", ":", "\"", "/", "\\", "|", "?", "*"]
+        for symbol in invalid { name = std.text.replace(name, symbol, "") }
+        return name.trim()
+    }
+    ""
+}
+
+fn rename_from_heading(mut s: State, revision: u64) needs { std.sys.Fs } {
+    for i in 0..s.notes.len() {
+        if s.notes[i].title_revision != revision || revision == 0 { continue }
+        s.notes[i].title_revision = 0
+        let title = heading(s.notes[i])
+        if !valid_name(title) || title == s.notes[i].title { return }
+        let next = normalized(sibling(s.notes[i].path, "$title.md"))
+        for other in s.notes {
+            if other.path_key == next { return }
+        }
+        let err = save(mut s.notes[i])
+        if err != "" { s.error = err; return }
+        let current = std.sys.Fs.read_text(disk(s.root, s.notes[i].path)) catch { _ => return }
+        if current != s.notes[i].saved { return }
+        let active = s.current
+        let input = s.name.clone()
+        s.current = i
+        s.name = "$title.md"
+        rename_active(mut s)
+        s.current = active
+        s.name = move input
+        return
+    }
+}
+
+fn link_fragment(item: Note) -> Option<u64> {
+    if item.cursor.head != item.cursor.anchor { return .None }
+    let end = item.cursor.head
+    let line = slice_text(item.body, line_begin(item.body, end), end)
+    let pos = line.rfind("[[") catch { _ => return .None }
+    let fragment = slice_text(line, pos + 2, line.len())
+    if fragment.contains("]") || fragment.contains("|") { return .None }
+    .Some(end - fragment.len())
+}
+
+fn suggestions(s: State, mut v: ui.View<Msg>) {
+    let item = s.notes[s.current]
+    if link_fragment(item) is .Some(start) {
+        let key = normalized(slice_text(item.body, start, item.cursor.head))
+        let shown: u64 = 0
+        for i in 0..s.notes.len() {
+            if i == s.current || !s.notes[i].path_key.contains(key) { continue }
+            v.button("complete$i", s.notes[i].path, .Complete(i))
+            shown += 1
+            if shown == 4 { break }
+        }
+    }
+}
+
+fn complete_link(mut s: State, id: u64) {
+    if id >= s.notes.len() { return }
+    if link_fragment(s.notes[s.current]) is .Some(start) {
+        let path = s.notes[id].path.clone()
+        let end = s.notes[s.current].cursor.head
+        let tail = slice_text(s.notes[s.current].body, end, s.notes[s.current].body.len())
+        s.notes[s.current].cursor.anchor = start
+        if tail.starts_with("]]") { s.notes[s.current].cursor.head += 2 }
+        replace_range(mut s, "/$path]]")
+    }
+}
+
+test "heading debounce follows the edited tab and respects occupied names" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("A.md", "sample")?
+        std.sys.write_text("B.md", "occupied")?
+        let s = State { notes: load_notes()? }
+        change_body(mut s, "# B")
+        rename_from_heading(mut s, 1)
+        assert s.notes[0].path == "A.md"
+        change_body(mut s, "~~~\n# Ignore\n~~~\n# New: Title")
+        open_note(mut s, 1)
+        rename_from_heading(mut s, 1)
+        assert s.notes[0].path == "A.md"
+        rename_from_heading(mut s, 2)
+        assert s.current == 1 && s.notes[0].path == "New Title.md"
+        assert std.sys.Fs.read_text("B.md")? == "occupied"
+    }
+}
+
+test "completion replaces the unfinished link including an existing closer" {
+    let s = State { notes: [note("A", "A.md", "[[D]]"), note("D", "Work/D.md", "")] }
+    point_at(mut s.notes[0], 3, false)
+    complete_link(mut s, 1)
+    assert s.notes[0].body == "[[/Work/D.md]]" && s.notes[0].edges[0] == 1
+}

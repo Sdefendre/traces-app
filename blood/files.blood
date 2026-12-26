@@ -26,6 +26,7 @@ fn rename_active(mut s: State) needs { std.sys.Fs } {
     if s.notes[s.current].persisted {
         std.sys.Fs.rename(disk(s.root, path), disk(s.root, next)) catch { _ => { s.error = "Rename failed."; return } }
     }
+    s.notes[s.current].title_revision = 0
     s.notes[s.current].title = stem(name)
     s.notes[s.current].title_key = normalized(stem(name))
     s.notes[s.current].path_key = normalized(next)
