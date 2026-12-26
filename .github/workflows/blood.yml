@@ -24,8 +24,8 @@ jobs:
         working-directory: blood
         run: |
           blood --version
-          blood build --help
-          blood check
+          blood pkg lock
+          blood check --all-errors
           blood test
           blood build --release -o TracesBlood
       - uses: actions/upload-artifact@v4
