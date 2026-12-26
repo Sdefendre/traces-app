@@ -1,7 +1,7 @@
 # Traces Blood comparison
 
-This is an Apple Silicon prototype on the rewrite branch. The desktop source is
-Blood. Swift and Node are used only by external comparison harnesses. The production app
+This is an Apple Silicon prototype on the rewrite branch. Blood owns the desktop UI, vault, and application state. A small Objective-C
+and JavaScript bridge hosts WebKit for WebMCP and OpenAI voice. Swift and Node are used only by external comparison harnesses. The production app
 and installer are unchanged.
 
 ## Try it with disposable notes
@@ -51,6 +51,25 @@ Claude receive text over stdin. Grok receives the conversation as a command
 argument, which local process viewers can see. Missing configuration stops
 the request. Tests never launch agents.
 
+## Browser panel
+
+Use **Voice & WebMCP** in the app bundle. The standalone binary lacks the
+bundled page. The panel uses a nonpersistent WebKit store, loads only local
+resources and disables navigation to other pages. It registers search-notes
+and open-note only when the browser offers a modelContext implementation.
+While the panel is open these tools can filter by path and open an existing
+note in Blood. The tool replies contain paths and names, never note bodies.
+No browser experiment flags are required or changed. A WebKit build without
+the experimental API displays an unavailable status.
+
+Start voice explicitly requests microphone access and sends audio to OpenAI.
+It requires a WebKit build with WebRTC and media capture plus a configured
+TRACES_BLOOD_OPENAI_KEY. Calls can incur charges. The host exchanges SDP
+with OpenAI via the Realtime calls endpoint. The page receives no API key.
+Stop voice or close the panel to end capture. The automated tests use
+synthetic browser APIs and a WebKit message round trip without capturing
+audio or starting a paid session.
+
 ## Cloud reproduction
 
 On an Apple Silicon GitHub runner, use the branch workflow in
@@ -60,6 +79,7 @@ The workflow verifies the two download digests before extraction. With
 the pinned SDK on PATH, in this directory, run
 
 ```sh
+node --test bridge.test.cjs
 blood --version
 blood pkg lock
 blood check --all-errors
@@ -68,6 +88,8 @@ blood build --release -o TracesBlood
 bundle="Traces Blood.app"
 mkdir -p "$bundle/Contents/MacOS"
 cp Info.plist "$bundle/Contents/"
+mkdir -p "$bundle/Contents/Resources"
+cp bridge.html bridge.js "$bundle/Contents/Resources/"
 cp TracesBlood "$bundle/Contents/MacOS/"
 codesign --force --sign - "$bundle"
 codesign --verify --strict "$bundle"
@@ -116,7 +138,8 @@ window. A full replacement decision requires equivalent functionality.
 - Side panels can be resized. The graph supports rotation and a low-power
   setting that suspends rotation and hides folder edges. Particle transitions,
   settings coverage and rendering still differ from Electron.
-- Account sign-in, API-provider file tools, realtime voice, desktop WebMCP,
+- Account sign-in, API-provider file tools, live voice verification, Grok voice,
+  end-to-end WebMCP agent verification,
   recovery, live CLI/provider validation and production distribution remain open.
 
 The runs below predate the packaged app and multiline editor. They are
