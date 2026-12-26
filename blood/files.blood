@@ -1,0 +1,97 @@
+namespace traces
+
+fn valid_name(name: str) -> bool {
+    name != "" && name == name.trim() && !name.starts_with(".") &&
+        !name.contains("/") && !name.contains("\\") && !name.contains("\n") &&
+        !name.contains("\r") && !name.contains(":") && name != "node_modules" && name != "Google-Drive"
+}
+
+fn sibling(path: str, name: str) -> str {
+    let pos = path.rfind("/") catch { _ => return name.clone() }
+    let bytes: [u8] = path
+    let prefix = std.text.from_utf8_lossy(bytes[..pos+1])
+    "$prefix$name"
+}
+
+fn rename_active(mut s: State) needs { std.sys.Fs } {
+    let title = s.name.trim()
+    if !valid_name(title) { s.error = "Enter a file name without folders."; return }
+    let path = s.notes[s.current].path.clone()
+    let name = if normalized(title).ends_with(".md") { title.clone() } else { "$title.md" }
+    let next = sibling(path, name)
+    if next == path { s.name = ""; return }
+    if std.sys.Fs.exists(next) ?? true { s.error = "A file already exists there."; return }
+    s.error = save(mut s.notes[s.current])
+    if s.error != "" { return }
+    if s.notes[s.current].persisted {
+        std.sys.Fs.rename(path, next) catch { _ => { s.error = "Rename failed."; return } }
+    }
+    s.notes[s.current].title = stem(name)
+    s.notes[s.current].title_key = normalized(stem(name))
+    s.notes[s.current].path_key = normalized(next)
+    s.notes[s.current].path = move next
+    s.name = ""
+    rewire(mut s.notes)
+}
+
+fn archive(mut s: State) needs { std.sys.Fs } {
+    let id = s.current
+    let file = s.notes[id].path.clone()
+    if s.confirm != file { s.confirm = file.clone(); return }
+    s.confirm = ""
+    s.error = save(mut s.notes[id])
+    if s.error != "" { return }
+    if s.notes[id].persisted {
+        // Same-directory move keeps archived files recoverable outside the index.
+        let dest = sibling(file, ".${s.notes[id].title}.md.archived")
+        if std.sys.Fs.exists(dest) ?? true { s.error = "An archive already exists."; return }
+        std.sys.Fs.rename(file, dest) catch { _ => { s.error = "Archive failed."; return } }
+    }
+    let _ = s.notes.remove(id) catch { _ => return }
+    if s.notes.len() == 0 {
+        let blank = fresh(s.notes)
+        blank.persisted = false
+        blank.opened = true
+        s.notes.push(move blank)
+    }
+    else {
+        if s.current >= s.notes.len() { s.current = s.notes.len() - 1 }
+        s.notes[s.current].opened = true
+        rewire(mut s.notes)
+    }
+}
+
+fn make_folder(mut s: State) needs { std.sys.Fs } {
+    if !valid_name(s.name) { s.error = "Enter a folder name."; return }
+    let folder = sibling(s.notes[s.current].path, s.name)
+    std.sys.Fs.create_dir(folder) catch { _ => { s.error = "Cannot create folder."; return } }
+    let draft = note("Note 1", "$folder/Note 1.md", "")
+    draft.persisted = false
+    draft.dirty = true
+    draft.opened = true
+    s.current = s.notes.len()
+    s.notes.push(move draft)
+    s.name = ""
+    s.show_graph = false
+    rewire(mut s.notes)
+}
+
+test "rename refuses a collision, preserves the folder and archives reversibly" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("Plans")?
+        std.sys.write_text("Plans/A.md", "first")?
+        std.sys.write_text("Plans/B.md", "second")?
+        let s = State { notes: load_notes()?, name: "B" }
+        rename_active(mut s)
+        assert s.error != "" && std.sys.Fs.read_text("Plans/B.md")? == "second"
+        s.name = "C"
+        rename_active(mut s)
+        assert s.notes[0].path == "Plans/C.md"
+        archive(mut s)
+        assert s.notes.len() == 2
+        archive(mut s)
+        assert std.sys.Fs.read_text("Plans/.C.md.archived")? == "first"
+        assert s.notes.len() == 1
+        assert !valid_name("../Escape")
+    }
+}

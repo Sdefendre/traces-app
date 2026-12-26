@@ -46,6 +46,11 @@ func launch(_ id: Int, _ count: Int) throws -> Double {
     }
     fatalError("No visible window for " + programs[id])
 }
+if CommandLine.arguments.contains("--smoke") {
+    _ = try launch(1, 16)
+    print("Native window opened")
+    exit(0)
+}
 for count in [16, 256] {
     var times = [[Double](), [Double]()]
     for run in 0..<8 {

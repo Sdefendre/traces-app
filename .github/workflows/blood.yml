@@ -29,6 +29,7 @@ jobs:
           blood check --all-errors
           blood test
           blood build --release -o TracesBlood
+          swift compare.swift --smoke
           tar -czf TracesBlood-macOS-arm64.tar.gz TracesBlood
       - uses: actions/upload-artifact@v4
         with:

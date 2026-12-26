@@ -10,6 +10,8 @@ struct State {
     current: u64 = 0
     query: str = ""
     error: str = ""
+    name: str = ""
+    confirm: str = ""
     chat: Chat = Chat {}
     show_chat: bool = false
     show_graph: bool = false
@@ -17,7 +19,7 @@ struct State {
     zoom: f32 = 1.0
     revision: u64 = 0
 }
-enum Msg { Prompt { value: str }, Model { value: str }, Send, Clear, ToggleChat, Poll, Quit, Graph, Rotate(f32), Zoom(f32), Reset, Flush(u64), Open(u64), Close(u64), New, Save, Append, Edit { line: u64, value: str }, Filter { value: str } }
+enum Msg { Name { value: str }, Rename, Folder, Archive, Prompt { value: str }, Model { value: str }, Send, Clear, ToggleChat, Poll, Quit, Graph, Rotate(f32), Zoom(f32), Reset, Flush(u64), Open(u64), Close(u64), New, Save, Append, Edit { line: u64, value: str }, Filter { value: str } }
 
 fn note(title: str, path: str, text: str) -> Note {
     Note { title_key: normalized(title), path_key: normalized(path), searchable: normalized(text), title: title.clone(), path: path.clone(), parts: lines(text), saved: text.clone(), body: text.clone(), links: wiki(text) }
@@ -35,6 +37,12 @@ fn draw(s: State, mut v: ui.View<Msg>) {
             v.text("name", "Traces", heading)
             v.field("query", "Search", s.query, ui.FieldSpec {}, |move val| .Filter { value: move val })
             v.button("new", "New note", .New)
+            v.field("name-input", "Name", s.name, ui.FieldSpec {}, |move val| .Name { value: move val })
+            v.row("file-actions", ui.Box { gap: 5.0 }) { mut v =>
+                v.button("rename", "Rename", .Rename)
+                v.button("folder", "New folder", .Folder)
+            }
+            v.button("archive", if s.confirm == active.path { "Confirm archive" } else { "Archive" }, .Archive)
             v.scroll("files", ui.Box { h: .Fill, gap: 6.0 }) { mut v =>
                 for i in 0..s.notes.len() {
                     if matches(s.notes[i], s.query) {
@@ -102,10 +110,15 @@ fn update(mut s: State, move msg: Msg) needs { std.sys.Fs } {
         return
     }
     s.error = ""
+    if !(msg is .Archive) { s.confirm = "" }
     match msg {
         .Flush(_) => {}
         .Poll => {}
         .Quit => {}
+        .Name { value } => s.name = move value
+        .Rename => rename_active(mut s)
+        .Folder => make_folder(mut s)
+        .Archive => archive(mut s)
         .Send => {}
         .ToggleChat => s.show_chat = !s.show_chat
         .Model { value } => s.chat.model = move value
@@ -136,6 +149,8 @@ fn update(mut s: State, move msg: Msg) needs { std.sys.Fs } {
         .Close(i) => close_note(mut s, i)
         .New => {
             let draft = fresh(s.notes)
+            draft.path = sibling(s.notes[s.current].path, draft.path)
+            draft.path_key = normalized(draft.path)
             draft.persisted = false
             draft.dirty = true
             draft.opened = true

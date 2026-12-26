@@ -96,7 +96,11 @@ fn apply_batch(mut s: State, move batch: Batch) needs { std.sys.Fs } {
         }
         if !found { s.notes.push(move item) }
     }
-    if s.notes.len() == 0 { update(mut s, .New) }
+    if s.notes.len() == 0 {
+        let blank = fresh(s.notes)
+        blank.persisted = false
+        s.notes.push(move blank)
+    }
     s.current = 0
     for i in 0..s.notes.len() {
         if s.notes[i].path == old { s.current = i }
@@ -120,6 +124,7 @@ fn desktop(mut s: State, initial: Vec<Stamp>) needs { std.sys.Fs, std.sys.Proces
             { _state, mut sh =>
                 sh.window(.Main, "Traces Blood", 1120.0, 740.0)
                 sh.every("refresh", std.time.millis(1200), .Poll)
+                sh.on_close(.Quit)
                 sh.on_quit(.Quit)
             },
             { _win, state, mut v => draw(state, mut v) },
