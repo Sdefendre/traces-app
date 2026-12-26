@@ -1,0 +1,74 @@
+namespace traces
+
+@derive(std.Json)
+struct Turn { role: str, content: str }
+@derive(std.Json)
+struct ChatRequest { model: str, messages: Vec<Turn>, stream: bool = false }
+@derive(std.Json)
+struct ChatResponse { message: Turn }
+
+struct Chat {
+    model: str = "llama3.2"
+    prompt: str = ""
+    history: Vec<Turn> = []
+    busy: bool = false
+}
+
+fn chat_panel(chat: Chat, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let accent = v.style(ui.Style { color: .Some(t.accent) })
+    let body = v.style(ui.Style { color: .Some(t.muted) })
+    v.text("provider", "Ollama", accent)
+    v.field("model", "Local model", chat.model, ui.FieldSpec {}, |move val| .Model { value: move val })
+    v.scroll("history", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
+        for i in 0..chat.history.len() {
+            let entry = chat.history[i]
+            v.text("role$i", entry.role, accent)
+            let parts = lines(entry.content)
+            for j in 0..parts.len() { v.text("turn$i/$j", parts[j], body) }
+        }
+    }
+    v.field("prompt", "Message", chat.prompt, ui.FieldSpec {}, |move val| .Prompt { value: move val })
+    v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+        v.button("send", if chat.busy { "Waiting…" } else { "Send" }, .Send)
+        v.button("clear", "Clear", .Clear)
+    }
+}
+
+fn decode_reply(data: str) -> Turn {
+    let response = std.json.decode<ChatResponse>(data) catch { _ =>
+        return Turn { role: "error", content: "Invalid response from Ollama." }
+    }
+    move response.message
+}
+
+// Use the system HTTP client. No shell, no inherited proxy or curl config,
+// no note contents, and no prompt in argv.
+fn ask_local(request: ChatRequest) -> Turn needs { std.sys.Process } {
+    let failure = Turn { role: "error", content: "Check that Ollama and the selected model are available." }
+    let cmd = std.sys.command("/usr/bin/curl")
+    cmd.args = ["-q", "--noproxy", "*", "-fsS", "--max-time", "60", "--max-filesize", "4194304",
+        "-H", "Content-Type: application/json", "--data-binary", "@-", "http://127.0.0.1:11434/api/chat"]
+    let child = std.sys.spawn_stdin(cmd) catch { _ => return move failure }
+    child.write_all(std.json.encode(request)) catch { _ => { child.abort(); return move failure } }
+    let result = child.close() catch { _ => return move failure }
+    if result.status is .Code { code: 0 } { return decode_reply(result.stdout) }
+    move failure
+}
+
+fn assistant(inbox: std.sync.Channel<ChatRequest>, replies: std.sync.Channel<Turn>) needs { std.sys.Process } {
+    loop {
+        let request = inbox.recv() catch { _ => break }
+        let _ = replies.try_send(ask_local(request))
+    }
+}
+
+test "chat payload and local response" {
+    let turns: Vec<Turn> = [Turn { role: "user", content: "A\nB" }]
+    let encoded = std.json.encode(ChatRequest { model: "local", messages: move turns })
+    let decoded = std.json.decode<ChatRequest>(encoded)?
+    assert decoded.messages[0].content == "A\nB" && !decoded.stream
+    let reply = decode_reply(r#"{"message":{"role":"assistant","content":"Ready"},"done":true}"#)
+    assert reply.content == "Ready"
+    assert decode_reply("bad").role == "error"
+}

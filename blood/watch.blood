@@ -105,12 +105,15 @@ fn apply_batch(mut s: State, move batch: Batch) needs { std.sys.Fs } {
     rewire(mut s.notes)
 }
 
-fn desktop(mut s: State, initial: Vec<Stamp>) needs { std.sys.Fs, ui.WindowHost, std.tasks.Tasks } {
+fn desktop(mut s: State, initial: Vec<Stamp>) needs { std.sys.Fs, std.sys.Process, ui.WindowHost, std.tasks.Tasks } {
     let request = std.sync.Channel.new<bool>(1)
     let results = std.sync.Channel.new<Batch>(1)
+    let inbox = std.sync.Channel.new<ChatRequest>(1)
+    let replies = std.sync.Channel.new<Turn>(1)
     let runner = ui.app.Runner.open<Window, Msg>()
     defer runner.close()
     scope {
+        let chat_worker = fork { assistant(inbox, replies) }
         let worker = fork { watch_files(request, results, initial) }
         while runner.next(
             mut s,
@@ -121,7 +124,22 @@ fn desktop(mut s: State, initial: Vec<Stamp>) needs { std.sys.Fs, ui.WindowHost,
             },
             { _win, state, mut v => draw(state, mut v) },
             { mut state, move msg, mut cmds =>
-                if msg is .Poll {
+                if msg is .Send {
+                    if !state.chat.busy && state.chat.prompt.trim() != "" && state.chat.model.trim() != "" {
+                        let turns = state.chat.history.clone()
+                        turns.push(Turn { role: "user", content: state.chat.prompt.clone() })
+                        if inbox.try_send(ChatRequest { model: state.chat.model.clone(), messages: turns.clone() }) is .Ok(_) {
+                            state.chat.history = move turns
+                            state.chat.busy = true
+                            state.chat.prompt = ""
+                        }
+                    }
+                } else if msg is .Poll {
+                    if replies.try_recv() is .Ok(reply) {
+                        state.chat.busy = false
+                        if reply.role == "error" { state.error = reply.content.clone() }
+                        else { state.chat.history.push(move reply) }
+                    }
                     if results.try_recv() is .Ok(batch) { apply_batch(mut state, move batch) }
                     let _ = request.try_send(true)
                 } else if msg is .Quit {
@@ -136,8 +154,12 @@ fn desktop(mut s: State, initial: Vec<Stamp>) needs { std.sys.Fs, ui.WindowHost,
             }
         ) {}
         request.close()
+        inbox.close()
+        std.tasks.Task.join_ok(move chat_worker)
         std.tasks.Task.join_ok(move worker)
     }
+    std.sync.Channel.release(move inbox)
+    std.sync.Channel.release(move replies)
     std.sync.Channel.release(move request)
     std.sync.Channel.release(move results)
 }

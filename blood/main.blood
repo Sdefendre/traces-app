@@ -10,12 +10,14 @@ struct State {
     current: u64 = 0
     query: str = ""
     error: str = ""
+    chat: Chat = Chat {}
+    show_chat: bool = false
     show_graph: bool = false
     yaw: f32 = 0.0
     zoom: f32 = 1.0
     revision: u64 = 0
 }
-enum Msg { Poll, Quit, Graph, Rotate(f32), Zoom(f32), Reset, Flush(u64), Open(u64), Close(u64), New, Save, Append, Edit { line: u64, value: str }, Filter { value: str } }
+enum Msg { Prompt { value: str }, Model { value: str }, Send, Clear, ToggleChat, Poll, Quit, Graph, Rotate(f32), Zoom(f32), Reset, Flush(u64), Open(u64), Close(u64), New, Save, Append, Edit { line: u64, value: str }, Filter { value: str } }
 
 fn note(title: str, path: str, text: str) -> Note {
     Note { title_key: normalized(title), path_key: normalized(path), searchable: normalized(text), title: title.clone(), path: path.clone(), parts: lines(text), saved: text.clone(), body: text.clone(), links: wiki(text) }
@@ -68,6 +70,8 @@ fn draw(s: State, mut v: ui.View<Msg>) {
             }
         }
         v.col("links", ui.Box { w: .Fixed(190.0), h: .Fill, style: panel, gap: 10.0 }) { mut v =>
+            v.button("toggle-chat", if s.show_chat { "Links" } else { "Chat" }, .ToggleChat)
+            if s.show_chat { chat_panel(s.chat, mut v) } else {
             v.text("out", "Links", heading)
             for i in 0..active.links.len() {
                 if resolve(s.notes, active.links[i]) is .Some(j) {
@@ -79,6 +83,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                 for dest in s.notes[j].edges {
                     if dest == s.current { v.button("back$j", s.notes[j].title, .Open(j)); break }
                 }
+            }
             }
         }
     }
@@ -101,6 +106,11 @@ fn update(mut s: State, move msg: Msg) needs { std.sys.Fs } {
         .Flush(_) => {}
         .Poll => {}
         .Quit => {}
+        .Send => {}
+        .ToggleChat => s.show_chat = !s.show_chat
+        .Model { value } => s.chat.model = move value
+        .Prompt { value } => s.chat.prompt = move value
+        .Clear => { if !s.chat.busy { s.chat.history = [] } }
         .Graph => s.show_graph = !s.show_graph
         .Rotate(delta) => s.yaw += delta
         .Zoom(scale) => {
@@ -138,7 +148,7 @@ fn update(mut s: State, move msg: Msg) needs { std.sys.Fs } {
     }
 }
 
-pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env } {
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     // Never recursively index an implicit launch directory.
     let root = std.sys.Env.var("TRACES_VAULT_DIR") ?? ""
     if root == "" { return 2u8 }
