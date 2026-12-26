@@ -25,6 +25,8 @@ jobs:
         working-directory: blood
         run: |
           node --test bridge.test.cjs
+          clang -fobjc-arc -framework AppKit -framework Security account-test.m -o "$RUNNER_TEMP/account-test"
+          "$RUNNER_TEMP/account-test"
           blood --version
           probe="$RUNNER_TEMP/BridgeProbe.app/Contents"
           mkdir -p "$probe/MacOS" "$probe/Resources"

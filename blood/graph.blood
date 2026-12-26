@@ -40,17 +40,21 @@ fn graph(s: State, mut v: ui.View<Msg>) {
             }
         }
         for i in 0..s.notes.len() {
-            let r = if i == s.current { 6.0 } else { 2.5 + points[i].depth }
+            let size = std.f32.sqrt(s.notes[i].body.len().to_f32()) * 0.02
+            let r = if i == s.current { 6.0 } else { 2.5 + points[i].depth + (if size < 2.0 { size } else { 2.0 }) }
             let color = if i == s.current { t.accent } else { t.muted }
             c.arc(points[i].point, r, 0.0, 6.283185, ui.canvas.StrokeStyle { width: r, ink: color })
         }
     }
     v.on_input(|move e| graph_input(move e))
+    if s.hover_path != "" { v.label(s.hover_path) }
 }
 
 fn graph_input(move e: ui.InputEvent) -> ui.Reply<Msg> {
     match e.kind {
         .Down { button: _, clicks: _ } => .Send(.Pick(e.x, e.y))
+        .Move => .Send(.Hover(e.x, e.y))
+        .Leave => .Send(.Hover(-10000.0, -10000.0))
         .Wheel { dx: _, dy, precise: _ } => .Send(.Zoom(if dy > 0.0 { 0.95 } else { 1.05 }))
         _ => .Pass
     }

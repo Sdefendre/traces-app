@@ -3,7 +3,9 @@ namespace traces
 @derive(Copy, Eq)
 enum Layout { Galaxy, Terrain, Cluster, Particle }
 
-fn position(s: State, i: u64) -> Vertex {
+struct Point3 { x: f32, y: f32, z: f32 }
+
+fn coordinates(s: State, i: u64, shape: u64) -> Point3 {
     let n = s.notes.len()
     let u = (i.to_f32() + 0.5) / n.to_f32()
     let a = 6.283185 * u
@@ -40,22 +42,22 @@ fn position(s: State, i: u64) -> Vertex {
         .Particle => {
             let angle = i.to_f32() * 2.3999632
             let t = 2.0 * u - 1.0
-            if s.shape == 0 {
+            if shape == 0 {
                 let w = 0.32 * std.f32.cos(angle)
                 x = (0.65 + w * std.f32.cos(a * 0.5)) * std.f32.cos(a)
                 y = (0.65 + w * std.f32.cos(a * 0.5)) * std.f32.sin(a)
                 z = w * std.f32.sin(a * 0.5)
-            } else if s.shape == 1 {
+            } else if shape == 1 {
                 let r = 0.7 + 0.25 * std.f32.cos(a * 11.0)
                 x = r * std.f32.sin(a)
                 y = r * std.f32.cos(a)
                 z = 0.25 * std.f32.sin(a * 11.0)
-            } else if s.shape == 2 {
+            } else if shape == 2 {
                 let r = std.f32.sqrt(1.0 - t * t) * (0.75 + 0.23 * std.f32.sin(4.0 * angle))
                 x = r * std.f32.cos(angle)
                 y = t
                 z = r * std.f32.sin(angle)
-            } else if s.shape == 3 {
+            } else if shape == 3 {
                 x = 0.9 * std.f32.cos(a * 3.0)
                 y = 0.9 * std.f32.sin(a * 4.0)
                 z = 0.5 * std.f32.sin(a * 5.0)
@@ -75,6 +77,22 @@ fn position(s: State, i: u64) -> Vertex {
             }
         }
     }
+    Point3 { x, y, z }
+}
+
+fn position(s: State, i: u64) -> Vertex {
+    let p = coordinates(s, i, s.shape)
+    if s.layout == .Particle && !s.low_power && s.transition < 1.0 {
+        let prev = coordinates(s, i, s.last_shape)
+        let u = s.transition
+        let t = u * u * (3.0 - 2.0 * u)
+        p.x = prev.x + (p.x - prev.x) * t
+        p.y = prev.y + (p.y - prev.y) * t
+        p.z = prev.z + (p.z - prev.z) * t
+    }
+    let x = p.x
+    let y = p.y
+    let z = p.z
     let depth = z * std.f32.cos(s.yaw) - x * std.f32.sin(s.yaw)
     let scale = 170.0 * s.zoom / (1.0 - depth * 0.24)
     let horizontal = x * std.f32.cos(s.yaw) + z * std.f32.sin(s.yaw)
@@ -103,5 +121,21 @@ test "graph selection matches transformed positions" {
             assert pick_note(s, p.x, p.y) == Option.Some(0u64)
             assert pick_note(s, -500.0, -500.0) is .None
         }
+    }
+}
+
+test "particle transitions keep picking aligned with animated coordinates" {
+    provide { std.sys.MemFs } {
+        let s = State { notes: [note("A", "A.md", "demo")], layout: .Particle }
+        let start = position(s, 0)
+        update(mut s, .Shape)
+        assert position(s, 0).point.x == start.point.x
+        for i in 0..21 {
+            update(mut s, .Transition)
+            let point = position(s, 0).point
+            update(mut s, .Hover(point.x, point.y))
+            assert s.hover_path == "A.md"
+        }
+        assert s.transition == 1.0
     }
 }
