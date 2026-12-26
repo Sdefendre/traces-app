@@ -1,17 +1,5 @@
 namespace traces
 
-fn statistics(text: [u8], count: u64) -> str {
-    let words: u64 = 0
-    let inside = false
-    for b in text {
-        if whitespace(b) { inside = false }
-        else if !inside { inside = true; words += 1 }
-    }
-    let chars = std.text.char_count(std.text.from_utf8_lossy(text))
-    let minutes = (words + 199) / 200
-    "$words words    $chars characters    $count lines    $minutes min"
-}
-
 fn fence_marker(data: [u8]) -> str {
     let start: u64 = 0
     while start < data.len() && data[start] == 32 { start += 1 }
@@ -81,7 +69,7 @@ test "fences respect indentation, run lengths, trailing info and marker family" 
     assert ordered_prefix("12. First") == 4 && ordered_prefix("1.st") == 0
 }
 
-test "status counts Unicode scalars and empty lines" {
+test "status preserves trailing empty lines" {
     assert statistics("a  café\n\n", 3) == "2 words    9 characters    3 lines    1 min"
     assert fence_marker("~~~python") == "~~~"
 }

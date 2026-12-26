@@ -1,0 +1,91 @@
+namespace traces
+
+// Match the Electron footer's prose rules without modifying the saved Markdown.
+fn prose_words(text: str) -> u64 {
+    let data: [u8] = text
+    let n = data.len()
+    let i: u64 = 0
+    let words: u64 = 0
+    let counted = false
+    let line = true
+    while i < n {
+        if line {
+            line = false
+            let j = i
+            while j < n && j - i < 3 && (data[j] == 32 || data[j] == 9) { j += 1 }
+            let digit = j
+            while j < n && data[j] >= 48 && data[j] <= 57 { j += 1 }
+            if j > digit && j + 1 < n && (data[j] == 46 || data[j] == 41) && (data[j+1] == 32 || data[j+1] == 9) {
+                i = j + 2
+                continue
+            }
+        }
+        let b = data[i]
+        if b == 96 && std.bytes.starts_with(data[i..], "```") {
+            let stop = std.bytes.find(data, i+3, n, "```")
+            if stop == n { break }
+            i = stop + 3
+            counted = false
+            continue
+        }
+        if b == 91 && i + 1 < n && data[i+1] == 91 {
+            let end = std.bytes.find_byte(data, i+2, n, 93)
+            if end + 1 < n && data[end+1] == 93 {
+                let pipe = std.bytes.find_byte(data, i+2, end, 124)
+                if pipe + 1 < end { i = pipe + 1; continue }
+            }
+        }
+        if b == 93 && i + 1 < n && data[i+1] == 40 {
+            let end = std.bytes.find_byte(data, i+2, n, 41)
+            if end < n { i = end + 1; continue }
+        }
+        if whitespace(b) { counted = false; line = b == 10 }
+        else if b >= 192 {
+            let ch = std.text.Char(std.text.scalar_at(text, i))
+            if std.text.is_whitespace(ch) { counted = false }
+            else if !counted && std.text.is_alphanumeric(ch) { words += 1; counted = true }
+        } else if !counted && ((b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)) {
+            words += 1
+            counted = true
+        }
+        i += 1
+    }
+    words
+}
+
+fn statistics(text: str, count: u64) -> str {
+    let words = prose_words(text)
+    let bytes: [u8] = text
+    let chars: u64 = 0
+    // JavaScript String.length counts UTF-16 code units.
+    for b in bytes {
+        if b < 128 || b >= 192 { chars += 1 }
+        if b >= 240 { chars += 1 }
+    }
+    let minutes = (words + 199) / 200
+    let total = if text == "" { 0u64 } else { count }
+    "$words words    $chars characters    $total lines    $minutes min"
+}
+
+test "Electron prose counts and UTF-16 footer statistics" {
+    assert statistics("", 1) == "0 words    0 characters    0 lines    0 min"
+    assert statistics("🌱 hello", 1) == "1 words    8 characters    1 lines    1 min"
+    assert prose_words("   \n\n  ") == 0
+    assert prose_words("hello world") == 2
+    assert prose_words("# Heading\n\nSome text here.") == 4
+    assert prose_words("- one\n- two\n* three\n1. four\n2) five") == 5
+    assert prose_words("> quoted line") == 2
+    assert prose_words("**bold** and _italic_ and ~~struck~~") == 5
+    assert prose_words("inline `code` here") == 3
+    assert prose_words("before\n```ts\nconst x = 1;\nconst y = 2;\n```\nafter") == 2
+    assert prose_words("start\n```\nunterminated fence") == 1
+    assert prose_words("See [[Architecture]] now") == 3
+    assert prose_words("See [[Architecture|the design]] now") == 4
+    assert prose_words("A [link text](https://example.com/very/long) here") == 4
+    assert prose_words("![alt text](image.png)") == 2
+    assert prose_words("--- *** ___") == 0
+    assert prose_words("café naïve 東京 2026") == 4
+    let long_note = ""
+    for i in 0..450 { long_note.push("word ") }
+    assert statistics(long_note, 1).ends_with("3 min")
+}
