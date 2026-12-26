@@ -81,7 +81,7 @@ export class VaultIndex {
       try {
         return await latest;
       } catch {
-        return graph;
+        return this.lastGraph ?? graph;
       }
     } catch (error) {
       if (this.cachedGraph && this.cachedGraph !== first) {
