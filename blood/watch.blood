@@ -177,10 +177,18 @@ fn desktop(mut s: State, initial: Vec<Stamp>) needs { std.sys.Fs, std.sys.Proces
                         Browser.reply(std.json.encode(VoiceOutput { output: state.voice.output.clone() }))
                     } else { Browser.reply("{}") }
                     state.voice = VoiceReview {}
-                } else if msg is .SignIn || msg is .AddAccount || msg is .SwitchAccount {
+                } else if msg is .Remember {
+                    if state.chat.provider == 8 && !state.chat.busy {
+                        Account.remember()
+                        state.chat.remembered = Account.remembered()
+                    }
+                } else if msg is .SignIn || msg is .RestoreAccounts || msg is .AddAccount || msg is .SwitchAccount {
                     if state.chat.provider == 8 && !state.chat.busy {
                         if Account.status() == 3 { return }
-                        if msg is .AddAccount { Account.add_account() }
+                        if msg is .RestoreAccounts {
+                            if Account.restore_accounts() == 0 { state.error = "No saved sessions available."; return }
+                            Account.switch_account()
+                        } else if msg is .AddAccount { Account.add_account() }
                         else if msg is .SwitchAccount { Account.switch_account() }
                         else if Account.status() > 0 { Account.logout() } else { Account.login() }
                         state.chat.instructions = ""
@@ -215,6 +223,7 @@ fn desktop(mut s: State, initial: Vec<Stamp>) needs { std.sys.Fs, std.sys.Proces
                 } else if msg is .Poll {
                     state.chat.account = Account.status()
                     state.chat.sessions = Account.sessions()
+                    state.chat.remembered = Account.remembered()
                     poll_browser(mut state)
                     if replies.try_recv() is .Ok(reply) {
                         state.chat.busy = false

@@ -161,6 +161,10 @@ static NSDictionary *readCallback(int listener, NSString *state, NSString *regis
 #import "sessions.h"
 
 void traces_logout(void) {
+    if (activeSubject && [remembered containsObject:activeSubject]) {
+        storageFailure = !forgetSession(activeSubject);
+        if (storageFailure) return;
+    }
     NSUInteger i = sessionIndex(activeSubject);
     if (i != NSNotFound) [sessions removeObjectAtIndex:i];
     detachSession();

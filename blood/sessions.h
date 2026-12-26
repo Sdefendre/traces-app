@@ -23,6 +23,8 @@ static NSUInteger sessionIndex(NSString *subject) {
     return NSNotFound;
 }
 
+#import "session_store.h"
+
 static void activateSession(NSDictionary *record) {
     if (!record) { status = -1; return; }
     if (!sessions) sessions = [NSMutableArray new];
@@ -33,6 +35,7 @@ static void activateSession(NSDictionary *record) {
     bearer = record[@"access"];
     expiration = record[@"expires"];
     status = 2;
+    if ([remembered containsObject:activeSubject]) storageFailure = !saveSession(record);
 }
 
 static void detachSession(void) {

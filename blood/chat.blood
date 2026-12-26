@@ -14,6 +14,7 @@ struct Chat {
     options: bool = false
     instructions: str = ""
     port: str = "11434"
+    remembered: i32 = 0
     sessions: u64 = 0
     account: i32 = 0
     tools: bool = false
@@ -40,7 +41,12 @@ fn chat_panel(chat: Chat, light: bool, mut v: ui.View<Msg>) {
         if chat.account == 3 { v.label("Renewing session…") }
         else {
             v.button("account", label, .SignIn)
-            if chat.account == 2 { v.button("add-account", "Add account", .AddAccount) }
+            if chat.account == 2 {
+                v.button("add-account", "Add account", .AddAccount)
+                v.button("remember", if chat.remembered == 1 { "Forget saved session" } else { "Save in Keychain" }, .Remember)
+            }
+            if chat.account != 1 { v.button("restore", "Restore accounts", .RestoreAccounts) }
+            if chat.remembered < 0 { v.label("Keychain update failed.") }
             if chat.sessions > 0 && chat.account != 1 { v.button("switch-account", "Switch account", .SwitchAccount) }
         }
         if chat.account == -1 { v.text("failure", "Sign-in failed.", accent) }

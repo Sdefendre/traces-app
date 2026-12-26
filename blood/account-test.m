@@ -54,6 +54,11 @@ int main(void) {
         assert([sessions[0][@"refresh"] isEqual:@"rotated"]);
         assert([sessions[1][@"refresh"] isEqual:@"initial"]);
         assert(!sessionRecord(@{@"access_token":@"invalid",@"expires_in":@30,@"scope":@"openid"},@"c",@"a",nil,nil));
+        NSData *saved = encodeSession(sessions[0]);
+        assert([decodeSession(saved,@"a")[@"refresh"] isEqual:@"rotated"]);
+        assert(!decodeSession(saved,@"b"));
+        assert(!decodeSession([NSData data],@"a"));
+        assert(![planQuery(@"a") isEqual:providerQuery(1)]);
         traces_logout();
         assert(traces_session_count() == 1 && !bearer);
         puts("Synthetic account checks passed");

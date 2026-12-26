@@ -1,7 +1,7 @@
 # Traces Blood comparison
 
 This is an Apple Silicon prototype on the rewrite branch. Blood owns the desktop UI, vault, and application state. A small Objective-C
-and JavaScript bridge hosts WebKit for WebMCP and OpenAI or Grok voice. A separate Objective-C host handles ChatGPT authentication. Swift and Node are used only by external comparison harnesses. The production app
+and JavaScript bridge hosts WebKit for WebMCP and OpenAI or Grok voice. Objective-C bindings also handle ChatGPT authentication, Keychain operations and macOS spelling services. Swift and Node are used only by external comparison harnesses. The production app
 and installer are unchanged.
 
 ## Try it with disposable notes
@@ -46,11 +46,14 @@ checkpoint. Recovery depends on a successful checkpoint and does not
 guarantee durability after power loss. Use synthetic data only.
 
 Chat defaults to local Ollama. Clicking the provider cycles through OpenAI,
-Anthropic, Google, xAI, Codex CLI, Claude CLI, Grok CLI and Ollama, clearing the draft and conversation
-on each switch. Only Send initiates a request. Remote chat requires an
-explicit model and the corresponding TRACES_BLOOD_OPENAI_KEY,
-TRACES_BLOOD_ANTHROPIC_KEY, TRACES_BLOOD_GOOGLE_KEY or TRACES_BLOOD_XAI_KEY
-environment variable. Remote use can incur charges. Tests use synthetic
+Anthropic, Google, xAI, Codex CLI, Claude CLI, Grok CLI, ChatGPT and Ollama, clearing the system prompt, draft and conversation
+on each switch. Model settings saves model names by provider and accepts a session-only
+system prompt. Ollama accepts a custom loopback port. Clear on close
+discards the chat, including any late response, without cancelling the request.
+For API providers choose API key to save or remove a provider-specific
+macOS Keychain item. An environment key takes precedence over stored keys.
+The supported environment keys are TRACES_BLOOD_OPENAI_KEY,
+TRACES_BLOOD_ANTHROPIC_KEY, TRACES_BLOOD_GOOGLE_KEY or TRACES_BLOOD_XAI_KEY. Remote use can incur charges. Tests use synthetic
 messages and never invoke providers.
 
 CLI providers require an explicit absolute executable path in
@@ -68,10 +71,15 @@ ChatGPT. The macOS host opens the system browser and listens on loopback
 for up to two minutes. It uses PKCE and verifies the ID token against
 OpenAI public keys before releasing a plan-scoped session to Blood.
 Blood sends Responses requests with storage disabled. No API key fallback
-is used. Sign out clears the local session. This version retains one host
-and issued client ID in app preferences, keeps the access token only in
-memory, and requires sign-in after expiry or restart. It does not implement
-refresh-token persistence, server-side revocation or multiple accounts.
+is used. Add account starts a new sign-in. Switch account selects an
+in-memory session. Expired sessions with refresh grants request renewal.
+Save in Keychain opts the current account into storage, including rotated
+refresh grants. Restore accounts loads saved records on request. Forget
+saved session removes persistence while keeping the active login. Sign out
+removes the current local session and its remembered record when loaded.
+There is no server-side revocation. The host ID and last registered client ID
+remain in app preferences. The synthetic tests exercise serialization and
+session transitions without reading or writing the real Keychain.
 
 The automated tests use an ephemeral test key and synthetic callback and
 stream data. No live account or paid request is involved.
@@ -104,8 +112,7 @@ No browser experiment flags are required or changed. A WebKit build without
 the experimental API displays an unavailable status.
 
 Start voice requests microphone access and sends audio to the selected provider.
-OpenAI uses WebRTC with TRACES_BLOOD_OPENAI_KEY. Grok uses a 24 kHz PCM
-WebSocket stream with TRACES_BLOOD_XAI_KEY. The host exchanges SDP with
+OpenAI uses WebRTC. Grok uses a 24 kHz PCM WebSocket stream. Both use the same provider key lookup as chat. The host exchanges SDP with
 OpenAI or requests a short-lived Grok session token. The page receives no
 long-lived API key. Calls can incur charges.
 Choose a voice before starting. To let the voice provider request note
@@ -151,6 +158,12 @@ and loads its packaged vault worker. It compares that worker with the native
 executable's headless index mode. It checks the full sets of wiki, sibling and
 cross-folder edges plus all 50 search result sets against a generated oracle for 256 and 2,048 notes.
 The current fixture also includes repeated, reciprocal, self and aliased links.
+The restore test evicts the lexically last note from each in-memory index,
+leaving the file untouched. It times reintroducing the file, rebuilding
+the graph and searching for a unique marker. Blood scans directory metadata
+and applies the change. Electron receives a changed-path notification and
+transfers worker results. The harness checks all restored edges and paths.
+It excludes the watcher delay, file writes and interactive rendering.
 Results exclude process startup. Cold index includes launching Electron's
 worker. Both build folder relationships. The comparison checks edge
 endpoints and types, excluding display names, weights, styling and layout. Warm search includes worker messaging on Electron. The fixtures
@@ -184,7 +197,9 @@ window. A full replacement decision requires equivalent functionality.
   spans, bold and simple emphasis. Missing links create sibling notes.
   Source highlighting covers headings, quotes, links, emphasis and code.
   Full nested formatting, regex search, precise font metrics,
-  smooth scrolling, spell checking and accessibility remain incomplete.
+  smooth scrolling and accessibility remain incomplete. Command-; checks
+  spelling using macOS and selects the next flagged word. Choose a
+  suggestion to replace it or Next to skip. Corrections support undo.
 - Files has a collapsible tree for folders containing notes. Search exposes
   matching descendants. Saving a changed heading can rename the note after
   1.5 seconds. A collision leaves the existing paths intact.
@@ -192,10 +207,10 @@ window. A full replacement decision requires equivalent functionality.
   windows Graph and Notes share the center. Command-\ expands Graph inside
   the window and Escape restores the previous layout.
 - Side panels can be resized. The graph supports rotation and a low-power
-  setting that suspends rotation and hides folder edges. Particle surfaces interpolate in 3D. Rendering and some settings differ from Electron.
+  setting that suspends rotation, starfield rendering and galaxy attraction and hides folder edges. Labels prioritize the active note and omit overlaps. Particle surfaces interpolate in 3D. Rendering and some settings differ from Electron.
 - Live sign-in, live API tool verification, live voice verification,
   end-to-end WebMCP agent verification,
-  physical crash testing, live CLI/provider validation and production distribution remain open.
+  physical crash testing, live Keychain and spelling checks, CLI/provider validation and production distribution remain open.
 
 The historical runs below predate the packaged app and multiline editor. They are
 historical measurements and cannot establish performance of the new build.
