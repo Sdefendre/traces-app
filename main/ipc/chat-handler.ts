@@ -8,7 +8,6 @@ import {
 import { createVaultToolExecutor } from '../../shared/chat-vault-tools';
 import { isByoAgentId } from '../../shared/byo-agents';
 import { handleByoChat } from './byo-agents';
-import { streamChatWithModel } from '../../shared/ai-chat';
 import {
   DEFAULT_SYSTEM_PROMPT,
   runAnthropicChat,
@@ -66,6 +65,7 @@ export async function handleChat(opts: ChatRequest): Promise<ChatResult> {
   };
 
   if (languageModel) {
+    const { streamChatWithModel } = await import('../../shared/ai-chat');
     return streamChatWithModel({
       model: languageModel,
       messages,

@@ -11,16 +11,26 @@ import { consumePendingRename } from '@/lib/pending-renames';
 import { SEARCH_NOTES_EVENT } from '@/lib/webmcp';
 import { useSettingsStore, flushPendingSettingsSave } from '@/stores/settings-store';
 import { FileTree } from '@/components/sidebar/FileTree';
-import { KnowledgeGraph } from '@/components/graph/KnowledgeGraph';
 import { ViewToggle } from '@/components/graph/ViewToggle';
 import { ShapePicker } from '@/components/graph/ShapePicker';
 import { EditorPanel } from '@/components/editor/EditorPanel';
-import { ChatPanel } from '@/components/chat/ChatPanel';
-import { SettingsPanel } from '@/components/settings/SettingsPanel';
 import { Button } from '@/components/ui/button';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { useWebMcpTools } from '@/hooks/useWebMcpTools';
+import { preloadable, usePreload } from '@/lib/preloadable';
 import { ChevronRight, ChevronLeft, Minus, Plus, Maximize, X, Settings } from 'lucide-react';
+
+// Split heavy / initially closed panels out of the initial shell chunk.
+const KnowledgeGraph = preloadable(() =>
+  import('@/components/graph/KnowledgeGraph').then((m) => m.KnowledgeGraph)
+);
+const ChatPanel = preloadable(() =>
+  import('@/components/chat/ChatPanel').then((m) => m.ChatPanel)
+);
+const SettingsPanel = preloadable(() =>
+  import('@/components/settings/SettingsPanel').then((m) => m.SettingsPanel)
+);
+const CLOSED_PANELS = [ChatPanel, SettingsPanel];
 
 /** Narrowest the graph may get before Notes/Chat start shrinking; keeps both toolbars from overlapping. */
 const GRAPH_MIN_WIDTH = 320;
@@ -32,6 +42,7 @@ const CHAT_MAX_WIDTH = 800;
 
 export function AppShell() {
   useWebMcpTools();
+  usePreload(CLOSED_PANELS);
   const loadVault = useVaultStore((s) => s.loadVault);
   const setGraphData = useVaultStore((s) => s.setGraphData);
   const refreshFiles = useVaultStore((s) => s.refreshFiles);

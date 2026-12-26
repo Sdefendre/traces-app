@@ -1,4 +1,4 @@
-import { currentIndex } from './vault-file-cache';
+import { ensureIndex } from './vault-file-cache';
 import { ipcMain, app, safeStorage, shell } from 'electron';
 import fs from 'fs';
 import path from 'path';
@@ -13,6 +13,7 @@ import {
   setVaultRoot,
   getVaultRoot,
   listFiles,
+  listVaultEntries,
   searchFiles,
   listFolders,
   readFile,
@@ -22,22 +23,8 @@ import {
   renameFile,
   deleteFile,
 } from './file-system';
-import { parseVault } from './vault-parser';
-import { REALTIME_TOOLS } from './realtime-tools';
-import { handleChat } from './chat-handler';
-import { handleChatGptChat } from './chatgpt-chat';
-import {
-  getChatGptAuthStatus,
-  signInWithChatGpt,
-  signOutChatGpt,
-  switchChatGptAccount,
-  listChatGptModels,
-} from './chatgpt-auth';
-import { getByoAgentStatuses, startByoAgentLogin } from './byo-agents';
 import type { ByoAgentId } from '../../shared/byo-agents';
 import type { ChatGptSignInOptions } from '../../shared/chatgpt-auth';
-import { formatUpstreamError } from '../../shared/api-errors';
-import { replaceAllLiteral } from '../../shared/replace-text';
 
 const OPENAI_VOICES = ['alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse'];
 const GROK_VOICES = ['Ara', 'Rex', 'Sal', 'Eve', 'Leo'];
@@ -88,6 +75,11 @@ function asKeyMap(value: unknown): Record<string, unknown> | undefined {
 export interface SaveSettingsResult {
   secretsPersisted: boolean;
   warning: string | null;
+}
+
+export function readSavedVaultPath(): string {
+  const raw = readRawSettings();
+  return typeof raw.vaultPath === 'string' ? raw.vaultPath.trim() : '';
 }
 
 export function loadSettings(): Record<string, unknown> {
@@ -166,6 +158,10 @@ export function registerIpcHandlers(vaultRoot: string) {
     return listFolders();
   });
 
+  ipcMain.handle('vault:listEntries', async () => {
+    return listVaultEntries();
+  });
+
   ipcMain.handle('vault:readFile', async (_event, filePath: string) => {
     return readFile(filePath);
   });
@@ -192,8 +188,7 @@ export function registerIpcHandlers(vaultRoot: string) {
 
   ipcMain.handle('vault:getGraphData', async () => {
     const root = getVaultRoot();
-    const index = currentIndex(root);
-    return index ? index.graph() : parseVault(root, await listFiles());
+    return ensureIndex(root).readGraph();
   });
 
   ipcMain.handle('settings:load', async () => {
@@ -212,6 +207,7 @@ export function registerIpcHandlers(vaultRoot: string) {
     ) => {
       const key = opts.apiKey && opts.apiKey.trim();
       if (!key) throw new Error('OpenAI API key is required for voice mode. Add it in Settings > AI & Models.');
+      const { REALTIME_TOOLS } = await import('./realtime-tools');
       const sessionConfig = {
         session: {
           type: 'realtime',
@@ -236,6 +232,7 @@ export function registerIpcHandlers(vaultRoot: string) {
       });
       if (!res.ok) {
         const text = await res.text();
+        const { formatUpstreamError } = await import('../../shared/api-errors');
         throw new Error(formatUpstreamError('OpenAI voice', res.status, text));
       }
       const data = (await res.json()) as { value: string; session?: { id?: string } };
@@ -261,6 +258,7 @@ export function registerIpcHandlers(vaultRoot: string) {
       });
       if (!res.ok) {
         const text = await res.text();
+        const { formatUpstreamError } = await import('../../shared/api-errors');
         throw new Error(formatUpstreamError('Grok voice', res.status, text));
       }
       const data = (await res.json()) as { value?: string; client_secret?: string };
@@ -292,6 +290,7 @@ export function registerIpcHandlers(vaultRoot: string) {
         case 'edit_file': {
           if (!args.old_text) return 'Error: old_text is required';
           const content = await readFile(args.path);
+          const { replaceAllLiteral } = await import('../../shared/replace-text');
           const updated = replaceAllLiteral(content, args.old_text, args.new_text ?? '');
           if (updated === null) {
             return `Error: Could not find the specified text in ${args.path}`;
@@ -346,36 +345,45 @@ export function registerIpcHandlers(vaultRoot: string) {
 
   ipcMain.handle('chat:send', async (_event, opts) => {
     if (opts && opts.provider === 'chatgpt') {
+      const { handleChatGptChat } = await import('./chatgpt-chat');
       return handleChatGptChat(opts);
     }
+    const { handleChat } = await import('./chat-handler');
     return handleChat(opts);
   });
 
   ipcMain.handle('agents:status', async () => {
+    const { getByoAgentStatuses } = await import('./byo-agents');
     return getByoAgentStatuses();
   });
 
   ipcMain.handle('agents:login', async (_event, id: ByoAgentId) => {
+    const { startByoAgentLogin } = await import('./byo-agents');
     return startByoAgentLogin(id);
   });
 
   ipcMain.handle('chatgpt:getStatus', async () => {
+    const { getChatGptAuthStatus } = await import('./chatgpt-auth');
     return getChatGptAuthStatus();
   });
 
   ipcMain.handle('chatgpt:signIn', async (_event, opts?: ChatGptSignInOptions) => {
+    const { signInWithChatGpt } = await import('./chatgpt-auth');
     return signInWithChatGpt(opts);
   });
 
   ipcMain.handle('chatgpt:signOut', async (_event, clientId?: string) => {
+    const { signOutChatGpt } = await import('./chatgpt-auth');
     return signOutChatGpt(clientId);
   });
 
   ipcMain.handle('chatgpt:switchAccount', async (_event, clientId: string) => {
+    const { switchChatGptAccount } = await import('./chatgpt-auth');
     return switchChatGptAccount(clientId);
   });
 
   ipcMain.handle('chatgpt:listModels', async () => {
+    const { listChatGptModels } = await import('./chatgpt-auth');
     return listChatGptModels();
   });
 
