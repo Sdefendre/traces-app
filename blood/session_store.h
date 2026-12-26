@@ -76,7 +76,6 @@ int32_t traces_restore_accounts(void) {
     if (status == 1 || status == 3) return 0;
     NSMutableDictionary *query = planQuery(nil);
     query[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitAll;
-    query[(__bridge id)kSecReturnData] = @YES;
     query[(__bridge id)kSecReturnAttributes] = @YES;
     CFTypeRef result = NULL;
     OSStatus code = SecItemCopyMatching((__bridge CFDictionaryRef)query,&result);
@@ -87,7 +86,13 @@ int32_t traces_restore_accounts(void) {
     int32_t count = 0;
     for (NSDictionary *item in items) {
         NSString *subject = string(item[(__bridge id)kSecAttrAccount]);
-        NSDictionary *record = decodeSession(item[(__bridge id)kSecValueData],subject);
+        if (!subject.length) continue;
+        NSMutableDictionary *lookup = planQuery(subject);
+        lookup[(__bridge id)kSecReturnData] = @YES;
+        CFTypeRef bytes = NULL;
+        OSStatus readStatus = SecItemCopyMatching((__bridge CFDictionaryRef)lookup,&bytes);
+        if (readStatus != errSecSuccess) continue;
+        NSDictionary *record = decodeSession(CFBridgingRelease(bytes),subject);
         if (!record) continue;
         NSUInteger i = sessionIndex(subject);
         // Loading the picker must never write credentials. A refresh in another
