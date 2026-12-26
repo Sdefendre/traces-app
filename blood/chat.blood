@@ -25,6 +25,7 @@ fn chat_panel(chat: Chat, light: bool, mut v: ui.View<Msg>) {
     let accent = v.style(ui.Style { color: .Some(t.accent) })
     let body = v.style(ui.Style { color: .Some(t.muted) })
     v.button("provider", provider_name(chat.provider), .Provider)
+    if chat.provider > 0 && chat.provider < 5 { v.button("key", "API key", .ApiKey) }
     if chat.provider == 8 {
         let label = if chat.account == 2 { "Sign out" } else if chat.account == 1 { "Cancel sign-in" } else { "Sign in with ChatGPT" }
         v.button("account", label, .SignIn)

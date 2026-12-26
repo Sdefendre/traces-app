@@ -19,6 +19,7 @@ struct State {
     notes: Vec<Note>
     current: u64 = 0
     query: str = ""
+    spelling: Option<Spelling> = .None
     finding: bool = false
     needle: str = ""
     replacement: str = ""
@@ -62,7 +63,7 @@ struct State {
     zoom: f32 = 1.0
     revision: u64 = 0
 }
-enum Msg { FullGraph, RightPanel, GraphResize(ui.DragEvent), ScrollNote(u64), RunVoice, SendVoice, RejectVoice, GraphStart, AccentEdges, ToggleFind, Needle { value: str }, Replacement { value: str }, Find(bool), Replace(bool), NodeSize, LineWidth, Speed, Recover, Compose { text: str }, Transition, Hover(f32, f32), SignIn, Tools, ApproveTool, DiscardTool, ShareTool, ShowBrowser, TitleTimer(u64), Complete(u64), LowPower, Spin, Resize(bool, ui.DragEvent), Editor, Write { value: str }, Navigate(ui.KeyIn, ui.Mods), Place(u64, bool), Extend(u64), StopSelection, Paste, Copy(bool), SelectAll, Follow { target: str }, Collapse { path: str }, Provider, Files, Settings, Dismiss, Theme, Font(f32), SetLayout(Layout), Shape, Pick(f32, f32, bool), Preview, Undo, Redo, Insert(u64), Remove(u64), Name { value: str }, Rename, Folder, Archive, Prompt { value: str }, Model { value: str }, Send, Clear, ToggleChat, Poll, Quit, Graph, Rotate(f32), Zoom(f32), Reset, Flush(u64), Open(u64), Close(u64), New, Save, Append, Edit { line: u64, value: str }, Filter { value: str } }
+enum Msg { ApiKey, Spell, Correct(u64), FullGraph, RightPanel, GraphResize(ui.DragEvent), ScrollNote(u64), RunVoice, SendVoice, RejectVoice, GraphStart, AccentEdges, ToggleFind, Needle { value: str }, Replacement { value: str }, Find(bool), Replace(bool), NodeSize, LineWidth, Speed, Recover, Compose { text: str }, Transition, Hover(f32, f32), SignIn, Tools, ApproveTool, DiscardTool, ShareTool, ShowBrowser, TitleTimer(u64), Complete(u64), LowPower, Spin, Resize(bool, ui.DragEvent), Editor, Write { value: str }, Navigate(ui.KeyIn, ui.Mods), Place(u64, bool), Extend(u64), StopSelection, Paste, Copy(bool), SelectAll, Follow { target: str }, Collapse { path: str }, Provider, Files, Settings, Dismiss, Theme, Font(f32), SetLayout(Layout), Shape, Pick(f32, f32, bool), Preview, Undo, Redo, Insert(u64), Remove(u64), Name { value: str }, Rename, Folder, Archive, Prompt { value: str }, Model { value: str }, Send, Clear, ToggleChat, Poll, Quit, Graph, Rotate(f32), Zoom(f32), Reset, Flush(u64), Open(u64), Close(u64), New, Save, Append, Edit { line: u64, value: str }, Filter { value: str } }
 
 fn note(title: str, path: str, text: str) -> Note {
     let parts = lines(text)
@@ -78,6 +79,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     let muted = v.style(ui.Style { color: .Some(t.muted) })
     let active = s.notes[s.current]
     let cmd = ui.Mods { cmd: true }
+    v.key(.Char { ch: ';' }, cmd, .Spell)
     v.key(.Char { ch: 'n' }, cmd, .New)
     v.key(.Char { ch: 's' }, cmd, .Save)
     v.key(.Char { ch: '\\' }, cmd, .FullGraph)
@@ -116,6 +118,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                 v.button("color", if s.accent_edges { "Accent lines" } else { "Muted lines" }, .AccentEdges)
                 v.button("speed", "Orbit speed", .Speed)
                 v.button("power", if s.low_power { "Low power ✓" } else { "Low power" }, .LowPower)
+                v.button("spell", "Check spelling", .Spell)
                 v.button("theme", if s.light { "Dark mode" } else { "Light mode" }, .Theme)
                 v.row("font", ui.Box { gap: 6.0 }) { mut v =>
                     v.button("smaller", "A−", .Font(-1.0))
@@ -178,6 +181,16 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                 v.button("expand-graph", "Expand", .FullGraph)
                 graph(s, middle, v.height() - 290.0, false, mut v)
             } else if s.reading { preview(active, s.light, mut v) } else {
+                if s.spelling is .Some(hit) {
+                    v.row("spelling", ui.Box { gap: 4.0 }) { mut v =>
+                        for j in 0..hit.guesses.len() {
+                            if j >= 3 { break }
+                            v.button("guess$j", hit.guesses[j], .Correct(j))
+                        }
+                        v.button("skip", "Next", .Spell)
+                        v.button("done", "Done", .Dismiss)
+                    }
+                }
                 if s.finding { find_bar(s, mut v) }
                 suggestions(s, mut v)
                 let available = note_width
@@ -286,6 +299,9 @@ fn update(mut s: State, move msg: Msg) needs { std.sys.Fs } {
         .Rename => rename_active(mut s)
         .Folder => make_folder(mut s)
         .Archive => archive(mut s)
+        .ApiKey => {}
+        .Spell => {}
+        .Correct(id) => correct_spelling(mut s, id)
         .SignIn => {}
         .RunVoice => {}
         .SendVoice => {}

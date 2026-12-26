@@ -8,6 +8,11 @@ static NSString *encoded(NSDictionary *value) {
 
 int main(void) {
     @autoreleasepool {
+        assert(!providerQuery(0) && !providerQuery(8));
+        assert(![providerQuery(1) isEqual:providerQuery(4)]);
+        NSData *spelling = spellResult(@"🌱 café speeling",NSMakeRange(8,8),@[@"spelling"]);
+        NSDictionary *span = [NSJSONSerialization JSONObjectWithData:spelling options:0 error:nil];
+        assert([span[@"start"] unsignedIntegerValue] == 11 && [span[@"end"] unsignedIntegerValue] == 19);
         NSString *line = @"GET /auth/callback?code=fake&client_id=test&state=expected HTTP/1.1";
         assert(callback(line,@"expected",nil));
         assert(!callback(line,@"bad",nil));

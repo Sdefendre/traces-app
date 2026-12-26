@@ -1,3 +1,4 @@
+#import "platform.h"
 #import <WebKit/WebKit.h>
 
 // This panel only loads the signed bundle's local bridge document.
@@ -52,7 +53,7 @@ static uint64_t sequence;
         return reply(@YES, nil);
     }
     if ([action isEqual:@"grok"]) {
-        NSString *key = NSProcessInfo.processInfo.environment[@"TRACES_BLOOD_XAI_KEY"];
+        NSString *key = NSProcessInfo.processInfo.environment[@"TRACES_BLOOD_XAI_KEY"] ?: storedProviderKey(4);
         if (!key.length || self.call) return reply(nil, @"Check xAI configuration");
         NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:
             [NSURL URLWithString:@"https://api.x.ai/v1/realtime/client_secrets"]];
@@ -77,7 +78,7 @@ static uint64_t sequence;
         return;
     }
     if ([action isEqual:@"offer"]) {
-        NSString *key = NSProcessInfo.processInfo.environment[@"TRACES_BLOOD_OPENAI_KEY"];
+        NSString *key = NSProcessInfo.processInfo.environment[@"TRACES_BLOOD_OPENAI_KEY"] ?: storedProviderKey(1);
         if (!key.length || self.call || ![value hasPrefix:@"v=0"] || value.length > 131072)
             return reply(nil, @"Check OpenAI configuration");
         NSString *voice = message.body[@"voice"];

@@ -32,7 +32,7 @@ jobs:
           mkdir -p "$probe/MacOS" "$probe/Resources"
           cp Info.plist "$probe/"
           cp bridge.html bridge.js "$probe/Resources/"
-          clang -fobjc-arc -framework WebKit -framework AppKit -framework Foundation bridge-smoke.m -o "$probe/MacOS/TracesBlood"
+          clang -fobjc-arc -framework WebKit -framework AppKit -framework Foundation -framework Security bridge-smoke.m -o "$probe/MacOS/TracesBlood"
           "$probe/MacOS/TracesBlood"
           blood pkg lock
           blood check --all-errors

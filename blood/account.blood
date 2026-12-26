@@ -1,6 +1,10 @@
 namespace traces
 
 extern service Account {
+    fn edit_key(provider: u64) -> i32 = "traces_edit_key"
+    fn load_key(provider: u64) -> u64 = "traces_load_key"
+    fn spell(text: [u8], offset: u64) -> u64 = "traces_spell"
+    fn platform_read(mut data: [u8]) = "traces_platform_read"
     fn login() = "traces_login"
     fn logout() = "traces_logout"
     fn status() -> i32 = "traces_account"
@@ -63,4 +67,47 @@ test "ChatGPT plan responses require complete streams and opt out of storage" {
     assert plan_reply("$data\n$finish", false).content == "Hello"
     let encoded = std.json.encode(PlanRequest { model: "test", input: [] })
     assert encoded.contains("\"store\":false") && encoded.contains("\"stream\":true")
+}
+
+fn platform_text(size: u64) -> str needs { Account } {
+    if size == 0 { return "" }
+    provide { std.mem.Arena } {
+        let bytes: [u8] = std.slice.new<u8>(size, 0u8)
+        Account.platform_read(mut bytes)
+        return std.text.from_utf8_lossy(bytes)
+    }
+}
+
+@derive(std.Json)
+struct Spelling { start: u64, end: u64, guesses: Vec<str> }
+
+fn mark_spelling(mut s: State, data: str) {
+    let result = std.json.decode<Spelling>(data) catch { _ => { s.error = "No spelling suggestions."; return } }
+    let i = s.current
+    if result.start >= result.end || result.end > s.notes[i].body.len() { return }
+    if !s.notes[i].body.is_char_boundary(result.start) || !s.notes[i].body.is_char_boundary(result.end) { return }
+    s.notes[i].cursor = Caret { anchor: result.start, head: result.end }
+    s.notes[i].browsing = false
+    s.spelling = .Some(move result)
+}
+
+fn correct_spelling(mut s: State, index: u64) {
+    if s.spelling is .Some(hit) {
+        let (a,b) = selection(s.notes[s.current].cursor)
+        if a != hit.start || b != hit.end || index >= hit.guesses.len() { return }
+        let word = hit.guesses[index].clone()
+        s.spelling = .None
+        replace_range(mut s, word)
+    }
+}
+
+test "spelling respects UTF-8 boundaries and undo" {
+    let s = State { notes: [note("A", "A.md", "🌱 café speeling")] }
+    mark_spelling(mut s, r#"{"start":1,"end":4,"guesses":[]}"#)
+    assert s.spelling is .None
+    mark_spelling(mut s, r#"{"start":11,"end":19,"guesses":["spelling"]}"#)
+    correct_spelling(mut s, 0)
+    assert s.notes[0].body == "🌱 café spelling"
+    history_step(mut s, false)
+    assert s.notes[0].body == "🌱 café speeling"
 }

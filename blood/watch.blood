@@ -148,7 +148,26 @@ fn desktop(mut s: State, initial: Vec<Stamp>) needs { std.sys.Fs, std.sys.Proces
             },
             { _win, state, mut v => draw(state, mut v) },
             { mut state, move msg, mut cmds =>
-                if msg is .RunVoice || msg is .SendVoice || msg is .RejectVoice {
+                if !(msg is .Correct(_)) && !(msg is .Poll) && !(msg is .Flush(_)) && !(msg is .Rotate(_)) { state.spelling = .None }
+                if msg is .Spell {
+                    state.error = ""
+                    state.reading = false
+                    state.graph_only = false
+                    state.show_graph = false
+                    let id = state.current
+                    let n = Account.spell(state.notes[id].body, state.notes[id].cursor.head)
+                    let data = platform_text(n)
+                    mark_spelling(mut state, data)
+                } else if msg is .ApiKey {
+                    if state.chat.busy { return }
+                    let result = Account.edit_key(state.chat.provider)
+                    if result < 0 { state.error = "Cannot update Keychain." }
+                    if result > 0 {
+                        state.chat.history = []
+                        state.chat.prompt = ""
+                        update(mut state, .DiscardTool)
+                    }
+                } else if msg is .RunVoice || msg is .SendVoice || msg is .RejectVoice {
                     if state.voice.ticket == 0 || Browser.voice_request() != state.voice.ticket {
                         state.voice = VoiceReview {}
                         return
@@ -174,6 +193,9 @@ fn desktop(mut s: State, initial: Vec<Stamp>) needs { std.sys.Fs, std.sys.Proces
                         let turns = state.chat.history.clone()
                         turns.push(Turn { role: "user", content: state.chat.prompt.clone() })
                         let job = delivery(state, turns.clone())
+                        if state.chat.provider > 0 && state.chat.provider < 5 && job.key == "" {
+                            job.key = platform_text(Account.load_key(state.chat.provider))
+                        }
                         if state.chat.provider == 8 {
                             job.key = account_token()
                             if job.key == "" { state.error = "Sign in with ChatGPT first."; return }
@@ -196,7 +218,7 @@ fn desktop(mut s: State, initial: Vec<Stamp>) needs { std.sys.Fs, std.sys.Proces
                             stage_tool(mut state, move action)
                         } else if reply.role == "assistant" { state.chat.history.push(move reply) }
                     }
-                    if results.try_recv() is .Ok(batch) { apply_batch(mut state, move batch) }
+                    if results.try_recv() is .Ok(batch) { state.spelling = .None; apply_batch(mut state, move batch) }
                     let _ = request.try_send(true)
                 } else if msg is .Quit {
                     state.error = ""

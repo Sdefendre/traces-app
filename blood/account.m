@@ -233,3 +233,67 @@ uint64_t traces_token_size(void) { return traces_account() == 2 ? bearer.length 
 void traces_token(uint8_t *out, uint64_t size) {
     if (size && size == traces_token_size()) [bearer getBytes:out length:size];
 }
+
+#import "platform.h"
+
+// Called only by the explicit API key action. Never display a stored key.
+int32_t traces_edit_key(uint64_t provider) {
+    NSDictionary *query = providerQuery(provider);
+    if (!query) return -1;
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = [NSString stringWithFormat:@"%@ API key",query[(__bridge id)kSecAttrAccount]];
+    alert.informativeText = @"Save in the macOS Keychain. A configured environment key takes precedence.";
+    NSSecureTextField *field = [[NSSecureTextField alloc] initWithFrame:NSMakeRect(0,0,320,26)];
+    field.placeholderString = @"New API key";
+    alert.accessoryView = field;
+    [alert addButtonWithTitle:@"Save"];
+    [alert addButtonWithTitle:@"Cancel"];
+    [alert addButtonWithTitle:@"Remove stored key"];
+    alert.window.initialFirstResponder = field;
+    NSModalResponse choice = [alert runModal];
+    if (choice == NSAlertThirdButtonReturn) {
+        OSStatus code = SecItemDelete((__bridge CFDictionaryRef)query);
+        return code == errSecSuccess || code == errSecItemNotFound ? 2 : -1;
+    }
+    if (choice != NSAlertFirstButtonReturn) return 0;
+    NSString *value = [field.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (!value.length || [value rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound) return -1;
+    NSDictionary *update = @{(__bridge id)kSecValueData:[value dataUsingEncoding:NSUTF8StringEncoding]};
+    OSStatus code = SecItemUpdate((__bridge CFDictionaryRef)query, (__bridge CFDictionaryRef)update);
+    if (code == errSecItemNotFound) {
+        NSMutableDictionary *item = [query mutableCopy];
+        [item addEntriesFromDictionary:update];
+        code = SecItemAdd((__bridge CFDictionaryRef)item, NULL);
+    }
+    return code == errSecSuccess ? 1 : -1;
+}
+
+static NSData *platformResult;
+uint64_t traces_load_key(uint64_t provider) {
+    platformResult = [storedProviderKey(provider) dataUsingEncoding:NSUTF8StringEncoding];
+    return platformResult.length;
+}
+
+static NSData *spellResult(NSString *text, NSRange range, NSArray *guesses) {
+    if (range.location == NSNotFound) return nil;
+    NSUInteger start = [[text substringToIndex:range.location] lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+    NSUInteger end = [[text substringToIndex:NSMaxRange(range)] lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+    return [NSJSONSerialization dataWithJSONObject:@{@"start":@(start),@"end":@(end),@"guesses":guesses ?: @[]} options:0 error:nil];
+}
+uint64_t traces_spell(const uint8_t *bytes, uint64_t length, uint64_t offset) {
+    platformResult = nil;
+    if (offset > length || !length) return 0;
+    NSString *text = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
+    NSString *prefix = [[NSString alloc] initWithBytes:bytes length:offset encoding:NSUTF8StringEncoding];
+    if (!text || !prefix) return 0;
+    NSSpellChecker *checker = NSSpellChecker.sharedSpellChecker;
+    NSRange range = [checker checkSpellingOfString:text startingAt:prefix.length language:nil wrap:YES inSpellDocumentWithTag:0 wordCount:NULL];
+    if (range.location == NSNotFound) return 0;
+    NSArray *words = [checker guessesForWordRange:range inString:text language:nil inSpellDocumentWithTag:0];
+    platformResult = spellResult(text, range, words);
+    return platformResult.length;
+}
+void traces_platform_read(uint8_t *dest, uint64_t length) {
+    if (length == platformResult.length) [platformResult getBytes:dest length:length];
+    platformResult = nil;
+}
