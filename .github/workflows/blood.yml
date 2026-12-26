@@ -28,10 +28,11 @@ jobs:
           blood check --all-errors
           blood test
           blood build --release -o TracesBlood
+          tar -czf TracesBlood-macOS-arm64.tar.gz TracesBlood
       - uses: actions/upload-artifact@v4
         with:
           name: TracesBlood
-          path: blood/TracesBlood
+          path: blood/TracesBlood-macOS-arm64.tar.gz
       - name: Compare Apple Silicon desktop launches
         working-directory: blood
         run: |

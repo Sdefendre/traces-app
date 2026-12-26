@@ -126,3 +126,28 @@ test "links exclude code" {
     let links = wiki("[[A|alias]] `[[B]]`\n~~~\n[[C]]\n~~~\n[[D]]")
     assert links.len() == 2 && links[0] == "A" && links[1] == "D"
 }
+
+test "save updates links, preserves lines and rejects external conflicts" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("Alpha.md", "first\nsecond")?
+        std.sys.write_text("skip.txt", "not a note")?
+        let s = State { notes: load_notes()? }
+        assert s.notes.len() == 1
+        update(mut s, .Edit { line: 1, value: "[[Beta]]" })
+        assert s.notes[0].links[0] == "Beta"
+        update(mut s, .Save)
+        assert !s.dirty
+        assert std.sys.Fs.read_text("Alpha.md")? == "first\n[[Beta]]"
+        update(mut s, .Append)
+        std.sys.write_text("Alpha.md", "external")?
+        update(mut s, .Save)
+        assert s.dirty && s.error != ""
+        assert std.sys.Fs.read_text("Alpha.md")? == "external"
+    }
+}
+
+test "literal search" {
+    assert search("The note has a.b", " A.B ") == .Hit
+    assert search("axb", "a.b") == .Miss
+    assert search("text", " ") == .Invalid
+}

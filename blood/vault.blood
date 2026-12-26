@@ -27,7 +27,7 @@ fn stem(name: [u8]) -> str {
     std.text.from_utf8_lossy(name[..n-3])
 }
 
-fn load_notes() -> Vec<Note> needs { std.sys.Fs } fails { std.sys.IoError } {
+fn load_notes() -> Vec<Note> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let notes: Vec<Note> = []
     let entries = std.sys.Fs.list(".")?
     for entry in entries {
