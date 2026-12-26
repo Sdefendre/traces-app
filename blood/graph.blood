@@ -11,6 +11,7 @@ fn graph(s: State, mut v: ui.View<Msg>) {
         v.button("particle", "Particle", .SetLayout(.Particle))
     }
     v.row("camera", ui.Box { gap: 8.0 }) { mut v =>
+        if !s.low_power { v.button("spin", if s.spinning { "Pause" } else { "Spin" }, .Spin) }
         v.button("left", "↶", .Rotate(-0.35))
         v.button("right", "↷", .Rotate(0.35))
         v.button("out", "−", .Zoom(0.8))
@@ -25,11 +26,13 @@ fn graph(s: State, mut v: ui.View<Msg>) {
         let points: Vec<Vertex> = []
         for i in 0..s.notes.len() { points.push(position(s, i)) }
         for i in 0..s.notes.len() {
+            if !s.low_power {
             for dest in s.notes[i].siblings {
                 c.line(points[i].point, points[dest].point, ui.canvas.StrokeStyle { width: 0.3, ink: t.border })
             }
             for dest in s.notes[i].bridges {
                 c.line(points[i].point, points[dest].point, ui.canvas.StrokeStyle { width: 0.15, ink: t.border })
+            }
             }
             for dest in s.notes[i].edges {
                 let ink = if i == s.current || dest == s.current { t.accent } else { t.border }

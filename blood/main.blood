@@ -22,6 +22,11 @@ struct State {
     chat: Chat = Chat {}
     show_chat: bool = false
     light: bool = false
+    left_width: f32 = 220.0
+    right_width: f32 = 220.0
+    resize_start: f32 = 0.0
+    low_power: bool = false
+    spinning: bool = false
     closed: Set<str> = Set.new<str>()
     show_files: bool = true
     prefs_path: str = ""
@@ -35,7 +40,7 @@ struct State {
     zoom: f32 = 1.0
     revision: u64 = 0
 }
-enum Msg { Write { value: str }, Navigate(ui.KeyIn, ui.Mods), Place(f32, f32, bool), Paste, Copy(bool), SelectAll, Follow { target: str }, Collapse { path: str }, Provider, Files, Settings, Dismiss, Theme, Font(f32), SetLayout(Layout), Shape, Pick(f32, f32), Preview, Undo, Redo, Insert(u64), Remove(u64), Name { value: str }, Rename, Folder, Archive, Prompt { value: str }, Model { value: str }, Send, Clear, ToggleChat, Poll, Quit, Graph, Rotate(f32), Zoom(f32), Reset, Flush(u64), Open(u64), Close(u64), New, Save, Append, Edit { line: u64, value: str }, Filter { value: str } }
+enum Msg { LowPower, Spin, Resize(bool, ui.DragEvent), Editor, Write { value: str }, Navigate(ui.KeyIn, ui.Mods), Place(f32, f32, bool), Paste, Copy(bool), SelectAll, Follow { target: str }, Collapse { path: str }, Provider, Files, Settings, Dismiss, Theme, Font(f32), SetLayout(Layout), Shape, Pick(f32, f32), Preview, Undo, Redo, Insert(u64), Remove(u64), Name { value: str }, Rename, Folder, Archive, Prompt { value: str }, Model { value: str }, Send, Clear, ToggleChat, Poll, Quit, Graph, Rotate(f32), Zoom(f32), Reset, Flush(u64), Open(u64), Close(u64), New, Save, Append, Edit { line: u64, value: str }, Filter { value: str } }
 
 fn note(title: str, path: str, text: str) -> Note {
     let parts = lines(text)
@@ -55,16 +60,19 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 's' }, cmd, .Save)
     v.key(.Char { ch: '1' }, cmd, .Files)
     v.key(.Char { ch: '2' }, cmd, .Graph)
+    v.key(.Char { ch: '3' }, cmd, .Editor)
     v.key(.Char { ch: '4' }, cmd, .ToggleChat)
     v.key(.Escape, ui.Mods {}, .Dismiss)
-    v.row("root", ui.Box { h: .Fill, style: base, gap: 16.0 }) { mut v =>
+    let separator = v.style(ui.Style { bg: .Some(t.border), radius: 2.0 })
+    v.row("root", ui.Box { h: .Fill, style: base, gap: 6.0 }) { mut v =>
         if !s.show_files { v.button("files-open", "Files", .Files) } else {
-        v.col("vault", ui.Box { w: .Fixed(220.0), h: .Fill, gap: 12.0, style: panel }) { mut v =>
+        v.col("vault", ui.Box { w: .Fixed(s.left_width), h: .Fill, gap: 12.0, style: panel }) { mut v =>
             v.row("header", ui.Box { gap: 8.0 }) { mut v =>
                 v.button("hide", "Files", .Files)
                 v.button("settings", "Settings", .Settings)
             }
             if s.settings {
+                v.button("power", if s.low_power { "Low power ✓" } else { "Low power" }, .LowPower)
                 v.button("theme", if s.light { "Dark mode" } else { "Light mode" }, .Theme)
                 v.row("font", ui.Box { gap: 6.0 }) { mut v =>
                     v.button("smaller", "A−", .Font(-1.0))
@@ -81,6 +89,8 @@ fn draw(s: State, mut v: ui.View<Msg>) {
             v.button("archive", if s.confirm == active.path { "Confirm archive" } else { "Archive" }, .Archive)
             browser(s, mut v)
         }
+        v.rect("left-width", ui.Box { w: .Fixed(4.0), h: .Fill, style: separator })
+        v.on_drag(|ev: ui.DragEvent| -> Option<Msg> { .Some(.Resize(true, ev)) })
         }
         v.col("note", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
             v.row("tabs", ui.Box { gap: 5.0 }) { mut v =>
@@ -107,7 +117,9 @@ fn draw(s: State, mut v: ui.View<Msg>) {
             }
             v.text("status", active.status, muted)
         }
-        v.col("links", ui.Box { w: .Fixed(190.0), h: .Fill, style: panel, gap: 10.0 }) { mut v =>
+        v.rect("right-width", ui.Box { w: .Fixed(4.0), h: .Fill, style: separator })
+        v.on_drag(|ev: ui.DragEvent| -> Option<Msg> { .Some(.Resize(false, ev)) })
+        v.col("links", ui.Box { w: .Fixed(s.right_width), h: .Fill, style: panel, gap: 10.0 }) { mut v =>
             v.button("toggle-chat", if s.show_chat { "Links" } else { "Chat" }, .ToggleChat)
             if s.show_chat { chat_panel(s.chat, s.light, mut v) } else {
             v.text("out", "Links", heading)
@@ -152,6 +164,17 @@ fn update(mut s: State, move msg: Msg) needs { std.sys.Fs } {
         .Collapse { path } => {
             if s.closed.contains(path) { let _ = s.closed.remove(path) }
             else { let _ = s.closed.insert(move path) }
+        }
+        .Editor => { s.reading = false; s.show_graph = false }
+        .LowPower => s.low_power = !s.low_power
+        .Spin => s.spinning = !s.spinning
+        .Resize(left, ev) => {
+            if ev.kind is .Start { s.resize_start = if left { s.left_width } else { s.right_width } }
+            let width = if left { s.resize_start + ev.dx } else { s.resize_start - ev.dx }
+            if ev.kind is .Cancel { width = s.resize_start }
+            if width < 190.0 { width = 190.0 }
+            if width > 320.0 { width = 320.0 }
+            if left { s.left_width = width } else { s.right_width = width }
         }
         .Files => s.show_files = !s.show_files
         .Settings => s.settings = !s.settings
