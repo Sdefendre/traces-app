@@ -1,0 +1,97 @@
+namespace traces
+
+@derive(std.Json)
+struct VaultAction { operation: str, path: str, text: str, replacement: str }
+
+fn tool_result(mut s: State, action: VaultAction) -> str needs { std.sys.Fs } {
+    let op = action.operation
+    let path = action.path
+    if op == "list" || op == "search" {
+        let needle = normalized(action.text.trim())
+        if op == "search" && needle == "" { return "Empty search." }
+        let paths: Vec<str> = []
+        for item in s.notes {
+            if item.persisted && (op == "list" || matches(item, needle)) { paths.push(item.path.clone()) }
+        }
+        return std.json.encode(paths)
+    }
+    if op != "read" && op != "write" && op != "edit" && op != "delete" { return "Unknown operation." }
+    let id = s.notes.len()
+    for i in 0..s.notes.len() {
+        if s.notes[i].path == path { id = i; break }
+    }
+    if id == s.notes.len() {
+        if op != "write" || !valid_name(path) || stem(path) == "" { return "Unknown note." }
+        let item = note(stem(path), path, action.text)
+        item.root = s.root.clone()
+        item.persisted = false
+        item.dirty = true
+        let err = save(mut item)
+        if err != "" { return err }
+        s.notes.push(move item)
+        open_note(mut s, id)
+        rewire(mut s.notes)
+        return "Created $path"
+    }
+    if s.notes[id].dirty || !s.notes[id].persisted { return "Save the note first." }
+    if op == "read" { return s.notes[id].body.clone() }
+
+    // Recheck the indexed file and its parents before applying a proposed change.
+    let files = scan_root(s.root) catch { _ => return "Cannot check folder." }
+    let present = false
+    for file in files { if file.path == path { present = true; break } }
+    if !present { return "Note no longer indexed." }
+    let previous = std.sys.Fs.read_text(disk(s.root, path)) catch { _ => return "Cannot read note." }
+    if previous != s.notes[id].saved { return "Note changed on disk." }
+    if op == "delete" {
+        open_note(mut s, id)
+        s.confirm = path.clone()
+        archive(mut s)
+        if s.error != "" { return s.error.clone() }
+        return "Archived $path"
+    }
+    let body = action.text.clone()
+    if op == "edit" {
+        if action.text == "" || std.text.count(previous, action.text) != 1 { return "Expected one matching passage." }
+        body = std.text.replace(previous, action.text, action.replacement)
+    }
+    let draft = s.notes[id].clone()
+    index_text(mut draft, body)
+    let err = save(mut draft)
+    if err != "" { return err }
+    draft.title_revision = 0
+    draft.undo.push(previous.clone())
+    draft.redo = []
+    s.notes[id] = move draft
+    open_note(mut s, id)
+    refresh_edges(mut s.notes, id)
+    "Saved $path"
+}
+
+test "file tools require exact indexed paths, reject conflicts and archive reversibly" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("A.md", "one two")?
+        let s = State { notes: load_notes()? }
+        let action = VaultAction { operation: "write", path: "../outside.md", text: "test", replacement: "" }
+        assert tool_result(mut s, action) == "Unknown note."
+        action.path = "B.md"
+        assert tool_result(mut s, action) == "Created B.md"
+        action.operation = "list"
+        assert tool_result(mut s, action).contains("A.md")
+        action.operation = "search"
+        assert !tool_result(mut s, action).contains("A.md")
+        action.operation = "read"
+        assert tool_result(mut s, action) == "test"
+        action.operation = "edit"
+        action.replacement = "[[A]]"
+        assert tool_result(mut s, action) == "Saved B.md"
+        assert s.notes[1].edges[0] == 0
+        action.operation = "delete"
+        assert tool_result(mut s, action) == "Archived B.md"
+        assert std.sys.Fs.read_text(".B.md.archived")? == "[[A]]"
+        std.sys.write_text("A.md", "external")?
+        action.path = "A.md"
+        assert tool_result(mut s, action) == "Note changed on disk."
+        assert std.sys.Fs.read_text("A.md")? == "external"
+    }
+}
