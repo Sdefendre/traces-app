@@ -1,0 +1,34 @@
+name: Blood desktop comparison
+on:
+  push:
+    branches: [rewrite/blood-desktop]
+    paths: [blood/**, .github/workflows/blood.yml]
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Prepare pinned Blood SDK
+        run: |
+          curl -fsSL --retry 3 https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-macos-arm64.tar.gz -o sdk.tar.gz
+          echo "f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355  sdk.tar.gz" | shasum -a 256 -c -
+          mkdir sdk
+          tar xzf sdk.tar.gz -C sdk
+          echo "$(dirname "$(find "$PWD/sdk" -type f -name blood | head -1)")" >> "$GITHUB_PATH"
+      - name: Compile and test
+        working-directory: blood
+        run: |
+          blood --version
+          blood build --help
+          blood check
+          blood test
+          blood build --release -o TracesBlood
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TracesBlood
+          path: blood/TracesBlood

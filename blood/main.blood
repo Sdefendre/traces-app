@@ -1,0 +1,105 @@
+namespace traces
+
+struct Note { title: str, body: str, links: Vec<str> }
+struct State {
+    notes: Vec<Note>
+    current: u64 = 0
+    query: str = ""
+    dirty: bool = false
+    error: str = ""
+}
+enum Msg { Open(u64), New, Save, Edit { value: str }, Filter { value: str } }
+
+fn note(title: str, text: str) -> Note {
+    Note { title: title.clone(), body: text.clone(), links: wiki(text) }
+}
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let base = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(20.0) })
+    let panel = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(16.0), radius: 10.0 })
+    let heading = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD) })
+    let muted = v.style(ui.Style { color: .Some(t.muted) })
+    let active = s.notes[s.current]
+    v.row("root", ui.Box { h: .Fill, style: base, gap: 16.0 }) { mut v =>
+        v.col("vault", ui.Box { w: .Fixed(220.0), h: .Fill, gap: 12.0, style: panel }) { mut v =>
+            v.text("name", "Traces", heading)
+            v.field("query", "Search", s.query, ui.FieldSpec {}, |move val| .Filter { value: move val })
+            v.button("new", "New note", .New)
+            v.scroll("files", ui.Box { h: .Fill, gap: 6.0 }) { mut v =>
+                for i in 0..s.notes.len() {
+                    if s.query == "" || search(s.notes[i].body, s.query) == .Hit || search(s.notes[i].title, s.query) == .Hit {
+                        v.button("note$i", s.notes[i].title, .Open(i))
+                    }
+                }
+            }
+        }
+        v.col("note", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
+            v.row("toolbar", ui.Box { align: .Center }) { mut v =>
+                v.text("title", active.title, heading)
+                v.space()
+                v.button("save", if s.dirty { "Save *" } else { "Save" }, .Save)
+            }
+            if s.error != "" { v.text("error", s.error, muted) }
+            v.field("editor${s.current}", "Markdown", active.body, ui.FieldSpec { h: .Fill, style: panel }, |move val| .Edit { value: move val })
+        }
+        v.col("links", ui.Box { w: .Fixed(190.0), h: .Fill, style: panel, gap: 10.0 }) { mut v =>
+            v.text("out", "Links", heading)
+            for i in 0..active.links.len() {
+                v.text("link$i", active.links[i], muted)
+            }
+            v.text("in", "Backlinks", heading)
+            for j in 0..s.notes.len() {
+                for link in s.notes[j].links {
+                    if link == active.title { v.button("back$j", s.notes[j].title, .Open(j)); break }
+                }
+            }
+        }
+    }
+}
+
+fn update(mut s: State, move msg: Msg) needs { std.sys.Fs } {
+    s.error = ""
+    match msg {
+        .Filter { value } => s.query = move value
+        .Edit { value } => {
+            s.notes[s.current].links = wiki(value)
+            s.notes[s.current].body = move value
+            s.dirty = true
+        }
+        .Open(i) => {
+            if s.dirty { s.error = "Save before switching notes." } else { s.current = i }
+        }
+        .New => {
+            if s.dirty { s.error = "Save before creating a note." } else {
+                s.current = s.notes.len()
+                s.notes.push(note("Note ${s.current + 1}", ""))
+                s.dirty = true
+            }
+        }
+        .Save => {
+            std.sys.write_text("TracesDraft${s.current}.md", s.notes[s.current].body) catch { _ => { s.error = "Save failed."; return } }
+            s.dirty = false
+        }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Fs } {
+    let notes: Vec<Note> = []
+    let i: u64 = 0
+    loop {
+        let body = std.sys.Fs.read_text("TracesDraft$i.md") catch { _ => break }
+        notes.push(note("Note ${i + 1}", body))
+        i += 1
+    }
+    if notes.len() == 0 { notes.push(note("Note 1", "")) }
+    provide { ui.WindowHost } {
+        ui.run("Traces Blood", 1120.0, 740.0, State { notes: move notes }, draw,
+            |mut s, move msg, move cmds| { update(mut s, move msg); move cmds })
+    }
+}
+
+test "links exclude code" {
+    let links = wiki("[[A|alias]] `[[B]]`\n~~~\n[[C]]\n~~~\n[[D]]")
+    assert links.len() == 2 && links[0] == "A" && links[1] == "D"
+}

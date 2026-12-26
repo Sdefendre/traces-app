@@ -1,0 +1,73 @@
+namespace traces
+
+@derive(Eq)
+enum SearchResult { Invalid, Hit, Miss }
+
+fn whitespace(c: u8) -> bool {
+    c == 32 || (c >= 9 && c <= 13)
+}
+
+fn bounds(data: [u8]) -> (u64, u64) {
+    let start: u64 = 0
+    let end = data.len()
+    while start < end && whitespace(data[start]) { start = start + 1 }
+    while end > start && whitespace(data[end - 1]) { end = end - 1 }
+    (start, end)
+}
+
+fn fold(c: u8) -> u8 {
+    if c >= 65 && c <= 90 { c + 32 } else { c }
+}
+
+fn search(data: [u8], query: [u8]) -> SearchResult {
+    let (start, end) = bounds(query)
+    let size = end - start
+    if size == 0 { return .Invalid }
+    if size > data.len() { return .Miss }
+    for i in 0..=(data.len() - size) {
+        let j: u64 = 0
+        while j < size && fold(data[i + j]) == fold(query[start + j]) {
+            j = j + 1
+        }
+        if j == size { return .Hit }
+    }
+    .Miss
+}
+
+// Scan [[target|alias]] spans. Keep headings and duplicate targets.
+fn wiki(data: [u8]) -> Vec<str> {
+    let targets: Vec<str> = []
+    let bt: u64 = 0
+    let tilde: u64 = 0
+    let cursor: u64 = 0
+    let n = data.len()
+    while cursor < n {
+        let open_at = std.bytes.find(data, cursor, n, "[[")
+        if open_at == n { break }
+        if bt < cursor || cursor == 0 { bt = std.bytes.find_byte(data, cursor, n, 96) }
+        if tilde < cursor || cursor == 0 { tilde = std.bytes.find(data, cursor, n, "~~~") }
+        let code = if bt < tilde { bt } else { tilde }
+        if code < open_at {
+            let k = code + 1
+            while k < n && data[k] == data[code] { k = k + 1 }
+            let first = if k - code >= 3 && code > 0 { code - 1 } else { code }
+            let stop = std.bytes.find(data, k, n, data[first..k])
+            if stop == n { break }
+            cursor = stop + (k - first)
+            continue
+        }
+        let start = open_at + 2
+        let end = std.bytes.find_byte(data, start, n, 93)
+        if end == n { break }
+        cursor = end + 1
+        if cursor < n && data[cursor] == 93 {
+            let pipe = std.bytes.find_byte(data, start, end, 124)
+            if pipe > start && (pipe == end || pipe + 1 < end) {
+                let (a, b) = bounds(data[start..pipe])
+                targets.push(std.text.from_utf8_lossy(data[start + a..start + b]))
+            }
+            cursor = cursor + 1
+        }
+    }
+    targets
+}
