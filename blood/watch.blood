@@ -1,26 +1,30 @@
 namespace traces
 
 @derive(Copy, Eq) enum Window { Main }
-struct Stamp { path: str, stat: std.sys.Stat }
+struct Stamp { root: str, path: str, stat: std.sys.Stat }
 struct Batch { changed: Vec<Note>, missing: Vec<str> }
 
-fn inventory(mut files: Vec<Stamp>, dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let entries = std.sys.Fs.list(dir)?
+fn inventory(mut files: Vec<Stamp>, root: str, dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let entries = std.sys.Fs.list(disk(root, dir))?
     for entry in entries {
         if entry.hidden || entry.name.starts_with(".") || entry.name == "Google-Drive" || entry.name == "node_modules" { continue }
         let path = if dir == "." { entry.name.clone() } else { "$dir/${entry.name}" }
         if entry.kind is .Dir {
-            inventory(mut files, path)?
+            inventory(mut files, root, path)?
         } else if entry.kind is .File && stem(entry.name) != "" {
-            let stat = std.sys.Fs.stat(path)?
-            files.push(Stamp { path: move path, stat })
+            let stat = std.sys.Fs.stat(disk(root, path))?
+            files.push(Stamp { root: root.clone(), path: move path, stat })
         }
     }
 }
 
 fn scan() -> Vec<Stamp> needs { std.sys.Fs } fails { std.sys.IoError } {
+    scan_root(".")?
+}
+
+fn scan_root(root: str) -> Vec<Stamp> needs { std.sys.Fs } fails { std.sys.IoError } {
     let files: Vec<Stamp> = []
-    inventory(mut files, ".")?
+    inventory(mut files, root, ".")?
     files.sort_by(|a: Stamp, b: Stamp| -> std.Ordering { std.text.cmp(a.path, b.path) })
     files
 }
@@ -45,8 +49,10 @@ fn difference(before: Vec<Stamp>, after: Vec<Stamp>) -> Batch needs { std.sys.Fs
             i += 1
             if before[i - 1].stat == file.stat { continue }
         }
-        let body = std.sys.Fs.read_text(file.path) catch { _ => continue }
-        changed.push(note(basename(file.path), file.path, body))
+        let body = std.sys.Fs.read_text(disk(file.root, file.path)) catch { _ => continue }
+        let item = note(basename(file.path), file.path, body)
+        item.root = file.root.clone()
+        changed.push(move item)
     }
     while i < before.len() {
         missing.push(before[i].path.clone())
@@ -55,12 +61,12 @@ fn difference(before: Vec<Stamp>, after: Vec<Stamp>) -> Batch needs { std.sys.Fs
     Batch { changed: move changed, missing: move missing }
 }
 
-fn watch_files(request: std.sync.Channel<bool>, results: std.sync.Channel<Batch>, initial: Vec<Stamp>) needs { std.sys.Fs, std.tasks.Tasks } {
+fn watch_files(root: str, request: std.sync.Channel<bool>, results: std.sync.Channel<Batch>, initial: Vec<Stamp>) needs { std.sys.Fs, std.tasks.Tasks } {
     let before = initial.clone()
     loop {
         let poll = request.recv() ?? false
         if !poll { break }
-        let after = scan() catch { _ => continue }
+        let after = scan_root(root) catch { _ => continue }
         let changes = difference(before, after)
         if changes.changed.len() > 0 || changes.missing.len() > 0 {
             if results.try_send(move changes) is .Err(_) { continue }
@@ -72,7 +78,7 @@ fn watch_files(request: std.sync.Channel<bool>, results: std.sync.Channel<Batch>
 fn apply_batch(mut s: State, move batch: Batch) needs { std.sys.Fs } {
     let old = s.notes[s.current].path.clone()
     for path in batch.missing {
-        if std.sys.Fs.exists(path) ?? true { continue }
+        if std.sys.Fs.exists(disk(s.root, path)) ?? true { continue }
         for i in 0..s.notes.len() {
             if s.notes[i].path == path && !s.notes[i].dirty && s.notes[i].persisted {
                 let _ = s.notes.remove(i) catch { _ => continue }
@@ -86,7 +92,7 @@ fn apply_batch(mut s: State, move batch: Batch) needs { std.sys.Fs } {
             if s.notes[i].path != item.path { continue }
             found = true
             if !s.notes[i].dirty && item.body != s.notes[i].body {
-                let current = std.sys.Fs.read_text(item.path) catch { _ => continue }
+                let current = std.sys.Fs.read_text(disk(s.root, item.path)) catch { _ => continue }
                 if current == item.body {
                     item.opened = s.notes[i].opened
                     s.notes[i] = item.clone()
@@ -95,12 +101,13 @@ fn apply_batch(mut s: State, move batch: Batch) needs { std.sys.Fs } {
             break
         }
         if !found {
-            let current = std.sys.Fs.read_text(item.path) catch { _ => continue }
+            let current = std.sys.Fs.read_text(disk(s.root, item.path)) catch { _ => continue }
             if current == item.body { s.notes.push(move item) }
         }
     }
     if s.notes.len() == 0 {
         let blank = fresh(s.notes)
+        blank.root = s.root.clone()
         blank.persisted = false
         s.notes.push(move blank)
     }
@@ -117,11 +124,12 @@ fn desktop(mut s: State, initial: Vec<Stamp>) needs { std.sys.Fs, std.sys.Proces
     let results = std.sync.Channel.new<Batch>(1)
     let inbox = std.sync.Channel.new<Delivery>(1)
     let replies = std.sync.Channel.new<Turn>(1)
+    let root = s.root.clone()
     let runner = ui.app.Runner.open<Window, Msg>()
     defer runner.close()
     scope {
         let chat_worker = fork { assistant(inbox, replies) }
-        let worker = fork { watch_files(request, results, initial) }
+        let worker = fork { watch_files(root, request, results, initial) }
         while runner.next(
             mut s,
             { state, mut sh =>

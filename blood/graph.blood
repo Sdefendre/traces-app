@@ -47,7 +47,7 @@ fn graph(s: State, mut v: ui.View<Msg>) {
 
 fn graph_input(move e: ui.InputEvent) -> ui.Reply<Msg> {
     match e.kind {
-        .Down { button: _, clicks: _ } => .Send(.Pick(e.x - e.rect.x, e.y - e.rect.y))
+        .Down { button: _, clicks: _ } => .Send(.Pick(e.x, e.y))
         .Wheel { dx: _, dy, precise: _ } => .Send(.Zoom(if dy > 0.0 { 0.95 } else { 1.05 }))
         _ => .Pass
     }

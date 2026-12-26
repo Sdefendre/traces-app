@@ -1,6 +1,7 @@
 namespace traces
 
 struct Note { title: str, path: str, body: str, saved: str, parts: Vec<str>, links: Vec<str>,
+    root: str = "."
     undo: Vec<str> = [], redo: Vec<str> = []
     targets: Vec<Option<u64>> = []
     siblings: Vec<u64> = [], bridges: Vec<u64> = []
@@ -10,6 +11,7 @@ struct Note { title: str, path: str, body: str, saved: str, parts: Vec<str>, lin
     dirty: bool = false, opened: bool = false, persisted: bool = true
 }
 struct State {
+    root: str = "."
     notes: Vec<Note>
     current: u64 = 0
     query: str = ""
@@ -227,6 +229,7 @@ fn update(mut s: State, move msg: Msg) needs { std.sys.Fs } {
             let draft = fresh(s.notes)
             draft.path = sibling(s.notes[s.current].path, draft.path)
             draft.path_key = normalized(draft.path)
+            draft.root = s.root.clone()
             draft.persisted = false
             draft.dirty = true
             draft.opened = true
@@ -243,17 +246,23 @@ fn update(mut s: State, move msg: Msg) needs { std.sys.Fs } {
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
     // Never recursively index an implicit launch directory.
     let root = std.sys.Env.var("TRACES_VAULT_DIR") ?? ""
-    if root == "" { return 2u8 }
-    let selected = std.sys.Fs.stat(root) catch { _ => return 2u8 }
-    let here = std.sys.Fs.stat(".") catch { _ => return 2u8 }
-    if selected.inode != here.inode || selected.dev != here.dev { return 2u8 }
+    if root == "" {
+        if (std.sys.Env.var("TRACES_SYNTHETIC_BENCH") ?? "") == "1" { return 2u8 }
+        root = choose_folder() ?? ""
+        if root == "" { return 0u8 }
+    } else {
+        let selected = std.sys.Fs.stat(root) catch { _ => return 2u8 }
+        let here = std.sys.Fs.stat(".") catch { _ => return 2u8 }
+        if selected.inode != here.inode || selected.dev != here.dev { return 2u8 }
+    }
     let started = std.sys.Clock.now()
-    let initial = scan() catch { _ => return 1u8 }
+    let initial = scan_root(root) catch { _ => return 1u8 }
     let empty: Vec<Stamp> = []
     let batch = difference(empty, initial)
     let notes = move batch.changed
     if notes.len() == 0 {
         notes.push(note("Note 1", "Note 1.md", ""))
+        notes[0].root = root.clone()
         notes[0].persisted = false
     }
     rewire(mut notes)
@@ -262,7 +271,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Cl
         return 0u8
     }
     notes[0].opened = true
-    let state = State { notes: move notes }
+    let state = State { root: root.clone(), notes: move notes }
     let profile = std.sys.Env.var("TRACES_BLOOD_PROFILE") ?? ""
     if profile != "" {
         let file = "$profile/traces-blood.json"

@@ -11,13 +11,14 @@ fn index_text(mut item: Note, text: str) {
 
 fn save(mut item: Note) -> str needs { std.sys.Fs } {
     if !item.dirty { return "" }
-    let exists = std.sys.Fs.exists(item.path) catch { _ => return "Cannot check note." }
+    let path = disk(item.root, item.path)
+    let exists = std.sys.Fs.exists(path) catch { _ => return "Cannot check note." }
     if exists != item.persisted { return "Note was created or deleted outside Traces." }
     if exists {
-        let previous = std.sys.Fs.read_text(item.path) catch { _ => return "Cannot read note." }
+        let previous = std.sys.Fs.read_text(path) catch { _ => return "Cannot read note." }
         if previous != item.saved { return "Note changed on disk." }
     }
-    std.sys.write_text(item.path, item.body) catch { _ => return "Save failed." }
+    std.sys.write_text(path, item.body) catch { _ => return "Save failed." }
     item.saved = item.body.clone()
     item.persisted = true
     item.dirty = false

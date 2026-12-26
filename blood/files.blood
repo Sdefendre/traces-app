@@ -20,11 +20,11 @@ fn rename_active(mut s: State) needs { std.sys.Fs } {
     let name = if normalized(title).ends_with(".md") { title.clone() } else { "$title.md" }
     let next = sibling(path, name)
     if next == path { s.name = ""; return }
-    if std.sys.Fs.exists(next) ?? true { s.error = "A file already exists there."; return }
+    if std.sys.Fs.exists(disk(s.root, next)) ?? true { s.error = "A file already exists there."; return }
     s.error = save(mut s.notes[s.current])
     if s.error != "" { return }
     if s.notes[s.current].persisted {
-        std.sys.Fs.rename(path, next) catch { _ => { s.error = "Rename failed."; return } }
+        std.sys.Fs.rename(disk(s.root, path), disk(s.root, next)) catch { _ => { s.error = "Rename failed."; return } }
     }
     s.notes[s.current].title = stem(name)
     s.notes[s.current].title_key = normalized(stem(name))
@@ -44,12 +44,13 @@ fn archive(mut s: State) needs { std.sys.Fs } {
     if s.notes[id].persisted {
         // Same-directory move keeps archived files recoverable outside the index.
         let dest = sibling(file, ".${s.notes[id].title}.md.archived")
-        if std.sys.Fs.exists(dest) ?? true { s.error = "An archive already exists."; return }
-        std.sys.Fs.rename(file, dest) catch { _ => { s.error = "Archive failed."; return } }
+        if std.sys.Fs.exists(disk(s.root, dest)) ?? true { s.error = "An archive already exists."; return }
+        std.sys.Fs.rename(disk(s.root, file), disk(s.root, dest)) catch { _ => { s.error = "Archive failed."; return } }
     }
     let _ = s.notes.remove(id) catch { _ => return }
     if s.notes.len() == 0 {
         let blank = fresh(s.notes)
+        blank.root = s.root.clone()
         blank.persisted = false
         blank.opened = true
         s.notes.push(move blank)
@@ -64,8 +65,9 @@ fn archive(mut s: State) needs { std.sys.Fs } {
 fn make_folder(mut s: State) needs { std.sys.Fs } {
     if !valid_name(s.name) { s.error = "Enter a folder name."; return }
     let folder = sibling(s.notes[s.current].path, s.name)
-    std.sys.Fs.create_dir(folder) catch { _ => { s.error = "Cannot create folder."; return } }
+    std.sys.Fs.create_dir(disk(s.root, folder)) catch { _ => { s.error = "Cannot create folder."; return } }
     let draft = note("Note 1", "$folder/Note 1.md", "")
+    draft.root = s.root.clone()
     draft.persisted = false
     draft.dirty = true
     draft.opened = true

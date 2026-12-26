@@ -1,0 +1,41 @@
+namespace traces
+
+fn disk(root: str, relative: str) -> str {
+    if root == "." { return relative.clone() }
+    if relative == "." { return root.clone() }
+    if root.ends_with("/") { return "$root$relative" }
+    "$root/$relative"
+}
+
+fn choose_folder() -> Option<str> {
+    provide { ui.desktop.DesktopSys, ui.desktop.Host.Live } {
+        let selection = ui.desktop.open_files(ui.desktop.OpenFileOptions {
+            title: .Some("Open Markdown folder"), prompt: .Some("Open"),
+            can_choose_files: false, can_choose_directories: true
+        }) catch { _ => return .None }
+        if selection is .Some(paths) {
+            if paths.len() == 1 && paths[0].starts_with("/") { return .Some(paths[0].clone()) }
+        }
+    }
+    .None
+}
+
+test "selected vault isolates identical relative paths during edit, rename and archive" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("Selected/Plans")?
+        std.sys.Fs.make_dir_all("Plans")?
+        std.sys.write_text("Plans/A.md", "untouched")?
+        std.sys.write_text("Selected/Plans/A.md", "selected")?
+        let files = scan_root("Selected")?
+        let batch = difference([], files)
+        let s = State { notes: move batch.changed, root: "Selected", name: "B" }
+        assert s.notes.len() == 1 && s.notes[0].path == "Plans/A.md"
+        update(mut s, .Edit { line: 0, value: "changed" })
+        update(mut s, .Rename)
+        assert std.sys.Fs.read_text("Selected/Plans/B.md")? == "changed"
+        update(mut s, .Archive)
+        update(mut s, .Archive)
+        assert std.sys.Fs.read_text("Selected/Plans/.B.md.archived")? == "changed"
+        assert std.sys.Fs.read_text("Plans/A.md")? == "untouched"
+    }
+}
