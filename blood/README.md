@@ -78,8 +78,8 @@ refresh grants. Restore accounts loads saved records on request. Forget
 saved session removes persistence while keeping the active login. Sign out
 removes the current local session and its remembered record when loaded.
 There is no server-side revocation. The host ID and last registered client ID
-remain in app preferences. The synthetic tests exercise serialization and
-session transitions without reading or writing the real Keychain.
+remain in app preferences. The account unit tests use in-memory records. A separate macOS test exercises
+the system Keychain with synthetic data under a unique service name.
 
 The automated tests use an ephemeral test key and synthetic callback and
 stream data. No live account or paid request is involved.

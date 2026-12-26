@@ -34,6 +34,36 @@ fn search(data: [u8], query: [u8]) -> SearchResult {
     .Miss
 }
 
+// The released index requires an exact marker on its own closing line.
+// Preview has different rules, including longer closing markers.
+fn graph_fence_end(data: [u8], start: u64, end: u64) -> Option<u64> {
+    if end - start < 3 { return .None }
+    let line = start
+    while line > 0 && (data[line-1] == 32 || data[line-1] == 9) { line -= 1 }
+    if line > 0 && data[line-1] != 10 { return .None }
+    let n = data.len()
+    let next = std.bytes.find_byte(data, end, n, 10)
+    if next == n { return .None }
+    next = std.bytes.find_byte(data, next + 1, n, 10)
+    while next < n {
+        let pos = next + 1
+        while pos < n && (data[pos] == 32 || data[pos] == 9) { pos += 1 }
+        if std.bytes.starts_with(data[pos..], data[start..end]) {
+            pos += end - start
+            while pos < n && (data[pos] == 32 || data[pos] == 9) { pos += 1 }
+            if pos == n || data[pos] == 10 { return .Some(pos) }
+        }
+        next = std.bytes.find_byte(data, pos, n, 10)
+    }
+    .Some(n)
+}
+
+test "index skips exact indented fences and preserves links after literal delimiters" {
+    let targets = wiki("  ~~~lang\n[[hidden]]\n~~~~\n[[also hidden]]\n\t~~~  \n[[A]] text ~~~ [[B]] ` [[C]]")
+    assert targets.len() == 3 && targets[0] == "A" && targets[1] == "B" && targets[2] == "C"
+    assert wiki("text\n```js\n[[hidden]]").len() == 0
+}
+
 // Scan [[target|alias]] spans. Keep headings and duplicate targets.
 fn wiki(data: [u8]) -> Vec<str> {
     let targets: Vec<str> = []
@@ -50,10 +80,14 @@ fn wiki(data: [u8]) -> Vec<str> {
         if code < open_at {
             let k = code + 1
             while k < n && data[k] == data[code] { k = k + 1 }
-            let first = if k - code >= 3 && code > 0 { code - 1 } else { code }
-            let stop = std.bytes.find(data, k, n, data[first..k])
-            if stop == n { break }
-            cursor = stop + (k - first)
+            if graph_fence_end(data, code, k) is .Some(after) {
+                cursor = after
+            } else if data[code] == 96 {
+                let stop = std.bytes.find(data, k, n, data[code..k])
+                cursor = if stop == n { k } else { stop + (k - code) }
+            } else {
+                cursor = k
+            }
             continue
         }
         let start = open_at + 2

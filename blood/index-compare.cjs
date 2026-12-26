@@ -54,7 +54,11 @@ function compare(n) {
       // Duplicate, reciprocal, self and qualified aliases must not add graph edges.
       const extra = i === 0 ? '[[Draft1#Tasks|alias]] [[Draft0]] [[Set0/Draft1.md]]\n' :
         i === 1 ? '[[Draft0|back]]\n' : ''
-      const content = (file(i) === last ? 'restored-marker\n' : '') + extra + '# Draft ' + i + '\n[[Draft' + target + ']]\n`[[Draft4]]`\n~~~\n[[Draft7]]\n~~~\n' +
+      // Asymmetric indentation, longer false closers and literal tildes in prose.
+      const markdown = i % 8 === 0
+        ? '  ~~~lang\n[[Draft9]]\n~~~~\n[[Draft10]]\n\t~~~  \ntext ~~~ '
+        : ''
+      const content = (file(i) === last ? 'restored-marker\n' : '') + extra + markdown + '# Draft ' + i + '\n[[Draft' + target + ']]\n`[[Draft4]]`\n~~~\n[[Draft7]]\n~~~\n' +
         (i % 7 ? '' : 'Café\n') + 'tally-' + i % 37 + '.\n' + 'Synthetic Markdown content. '.repeat(140)
       const dest = path.join(cwd, file(i))
       fs.mkdirSync(path.dirname(dest), {recursive: true})
