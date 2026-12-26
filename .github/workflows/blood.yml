@@ -24,6 +24,7 @@ jobs:
       - name: Compile and test
         working-directory: blood
         run: |
+          node --test bridge.test.cjs
           blood --version
           blood pkg lock
           blood check --all-errors

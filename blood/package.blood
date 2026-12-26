@@ -5,7 +5,7 @@ Package {
         symbols: ["traces_*"]
         macos: Link {
             c_sources: ["bridge.m"]
-            c_flags: ["-std=c23", "-fobjc-arc", "-fblocks"]
+            c_flags: ["-std=c23", "-fobjc-arc"]
             frameworks: ["AppKit", "Foundation", "WebKit"]
         }
     }
