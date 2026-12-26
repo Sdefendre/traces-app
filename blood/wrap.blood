@@ -1,0 +1,60 @@
+namespace traces
+
+@derive(Copy)
+struct Fragment { start: u64, end: u64, continues: bool }
+
+fn fragments(text: str, cell: f32, available: f32) -> Vec<Fragment> {
+    let bytes: [u8] = text
+    let rows: Vec<Fragment> = []
+    let start: u64 = 0
+    let pos: u64 = 0
+    let width: f32 = 0.0
+    while pos < bytes.len() {
+        if bytes[pos] == 10 {
+            rows.push(Fragment { start, end: pos, continues: false })
+            pos += 1
+            start = pos
+            width = 0.0
+            continue
+        }
+        let next = advance(text, pos, true)
+        let amount = if bytes[pos] < 128 { cell } else {
+            cell * std.text.grapheme_width(slice_text(text, pos, next)).to_f32()
+        }
+        if width + amount > available && pos != start {
+            rows.push(Fragment { start, end: pos, continues: true })
+            start = pos
+            width = 0.0
+        }
+        width += amount
+        pos = next
+    }
+    rows.push(Fragment { start, end: pos, continues: false })
+    rows
+}
+
+fn locate(text: str, rows: Vec<Fragment>, cell: f32, height: f32, x: f32, y: f32) -> u64 {
+    let i: u64 = 0
+    while (i + 1).to_f32() * height <= y {
+        if i + 1 >= rows.len() { return text.len() }
+        i += 1
+    }
+    let at = rows[i].start
+    let remaining = x
+    while at < rows[i].end {
+        let next = advance(text, at, true)
+        let width = std.text.grapheme_width(slice_text(text, at, next)).to_f32() * cell
+        if remaining < width / 2.0 { break }
+        remaining -= width
+        at = next
+    }
+    at
+}
+
+test "soft wraps share hit testing and preserve the final empty line" {
+    let text = "abcdef\n"
+    let rows = fragments(text, 10.0, 30.0)
+    assert rows.len() == 3 && rows[0].continues && rows[1].start == 3
+    assert locate(text, rows, 10.0, 20.0, 10.0, 21.0) == 4
+    assert locate(text, rows, 10.0, 20.0, 10.0, 44.0) == 7
+}

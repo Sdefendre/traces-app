@@ -1,8 +1,12 @@
 namespace traces
 
-fn document_event(move e: ui.InputEvent) -> ui.Reply<Msg> {
+fn document_event(move e: ui.InputEvent, text: str, rows: Vec<Fragment>, cell: f32, height: f32, dragging: bool) -> ui.Reply<Msg> {
     match e.kind {
-        .Down { button: _, clicks: _ } => .Send(.Place(e.x, e.y, e.mods.shift))
+        .Down { button: _, clicks: _ } => .Send(.Place(locate(text, rows, cell, height, e.x, e.y), e.mods.shift))
+        .Move => if dragging { .Send(.Extend(locate(text, rows, cell, height, e.x, e.y))) } else { .Pass }
+        .Up { button: _ } => .Send(.StopSelection)
+        .Cancel => .Send(.StopSelection)
+        .Blur => .Send(.StopSelection)
         .Text { text } => .Send(.Write { value: move text })
         .Key { key, repeat: _ } => {
             if key is .Char { ch } {
@@ -23,56 +27,36 @@ fn document_event(move e: ui.InputEvent) -> ui.Reply<Msg> {
     }
 }
 
-fn document_offset(item: Note, size: f32, x: f32, y: f32) -> u64 {
-    let start: u64 = 0
-    let remaining = y
-    while remaining >= size + 8.0 {
-        let end = line_end(item.body, start)
-        if end == item.body.len() { return end }
-        start = end + 1
-        remaining -= size + 8.0
-    }
-    let at = start
-    let end = line_end(item.body, start)
-    let distance = x
-    while at < end {
-        let next = advance(item.body, at, true)
-        let width = std.text.grapheme_width(slice_text(item.body, at, next)).to_f32() * size * 0.6
-        if distance < width / 2.0 { break }
-        at = next
-        distance -= width
-    }
-    at
-}
-
-fn document_view(item: Note, size: f32, light: bool, mut v: ui.View<Msg>) {
+fn document_view(item: Note, size: f32, light: bool, available: f32, dragging: bool, mut v: ui.View<Msg>) {
     let t = if light { ui.Theme.light() } else { ui.Theme.dark() }
     let font = ui.Font.sized(size, ui.FACE_MONO)
+    let cell = v.measure_text("M", font)
+    if cell <= 0.0 { cell = size * 0.6 }
+    let rows = fragments(item.body, cell, available)
     let ordinary = v.style(ui.Style { font })
     let highlight = v.style(ui.Style { font, bg: .Some(t.accent), color: .Some(t.bg) })
     let cursor = v.style(ui.Style { bg: .Some(t.accent) })
     let (a, b) = selection(item.cursor)
     v.scroll("pages", ui.Box { h: .Fill }) { mut v =>
         v.col("document", ui.Box { w: .Fill }) { mut v =>
-            let offset: u64 = 0
-            for i in 0..item.parts.len() {
-                let line = item.parts[i]
-                let end = offset + line.len()
+            for i in 0..rows.len() {
+                let offset = rows[i].start
+                let end = rows[i].end
+                let line = slice_text(item.body, offset, end)
                 let left = if a <= offset { 0u64 } else if a >= end { line.len() } else { a - offset }
                 let right = if b <= offset { 0u64 } else if b >= end { line.len() } else { b - offset }
                 v.row("row$i", ui.Box { w: .Fill, h: .Fixed(size + 8.0), align: .Center, gap: 0.0 }) { mut v =>
                     if left > 0 { v.text("before", slice_text(line, 0, left), ordinary) }
                     if left < right { v.text("selection", slice_text(line, left, right), highlight) }
-                    if a == b && a >= offset && a <= end {
+                    if a == b && a >= offset && (a < end || (a == end && !rows[i].continues)) {
                         v.text_box("caret", "", .Fixed(2.0), .Fixed(size + 3.0), cursor)
                     }
                     if right < line.len() { v.text("after", slice_text(line, right, line.len()), ordinary) }
                     v.space()
                 }
-                offset = end + 1
             }
         }
-        v.on_input(|move e| document_event(move e))
+        v.on_input(|move e| document_event(move e, item.body, rows, cell, size + 8.0, dragging))
     }
 }
 
@@ -97,9 +81,9 @@ fn clipboard(mut s: State, paste: bool, cut: bool) needs { std.sys.Process } {
 test "document hit testing and cross-line selection" {
     provide { std.sys.MemFs } {
         let s = State { notes: [note("A", "A.md", "one\ntwo")] }
-        update(mut s, .Place(9.0, 24.0, false))
+        update(mut s, .Place(5, false))
         assert s.notes[0].cursor.head == 5
-        update(mut s, .Place(0.0, 0.0, true))
+        update(mut s, .Place(0, true))
         update(mut s, .Write { value: "abc\n" })
         assert s.notes[0].body == "abc\nwo"
         update(mut s, .SelectAll)
