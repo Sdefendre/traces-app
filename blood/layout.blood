@@ -65,7 +65,7 @@ fn position(s: State, i: u64) -> Vertex {
                 let heading = 0.0
                 y = 0.72
                 while branch > 1 {
-                    heading += if branch % 2 == 0 { -0.58 } else { 0.58 }
+                    if branch % 2 == 0 { heading -= 0.58 } else { heading += 0.58 }
                     x += length * std.f32.sin(heading)
                     y -= length * std.f32.cos(heading)
                     z += length * std.f32.sin(heading * 2.0)

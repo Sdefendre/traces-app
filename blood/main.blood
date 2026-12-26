@@ -199,13 +199,14 @@ fn update(mut s: State, move msg: Msg) needs { std.sys.Fs } {
     }
 }
 
-pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
     // Never recursively index an implicit launch directory.
     let root = std.sys.Env.var("TRACES_VAULT_DIR") ?? ""
     if root == "" { return 2u8 }
     let selected = std.sys.Fs.stat(root) catch { _ => return 2u8 }
     let here = std.sys.Fs.stat(".") catch { _ => return 2u8 }
     if selected.inode != here.inode || selected.dev != here.dev { return 2u8 }
+    let started = std.sys.Clock.now()
     let initial = scan() catch { _ => return 1u8 }
     let empty: Vec<Stamp> = []
     let batch = difference(empty, initial)
@@ -215,6 +216,10 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
         notes[0].persisted = false
     }
     rewire(mut notes)
+    if (std.sys.Env.var("TRACES_SYNTHETIC_BENCH") ?? "") == "1" {
+        measure(notes, std.sys.Clock.now() - started)
+        return 0u8
+    }
     notes[0].opened = true
     let state = State { notes: move notes }
     provide { ui.WindowHost, std.tasks.Tasks = std.tasks.PoolTasks } {

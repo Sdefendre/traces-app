@@ -1,0 +1,26 @@
+namespace traces
+
+// Only the external benchmark harness opts in. Reports relative paths for synthetic parity checks.
+fn measure(notes: Vec<Note>, elapsed: u64) needs { std.sys.Clock, std.sys.Stdio } {
+    let links: Vec<str> = []
+    for item in notes {
+        for dest in item.edges { links.push("${item.path}>${notes[dest].path}") }
+    }
+    let queries: Vec<str> = ["CAFÉ", "tally-17.", "no-such-text", "synthetic", "[[draft0]]"]
+    let outputs: Vec<Vec<str>> = []
+    let started = std.sys.Clock.now()
+    for round in 0..10 {
+        for q in queries {
+            let key = normalized(q)
+            let hits: Vec<str> = []
+            for item in notes {
+                if matches(item, key) { hits.push(item.path.clone()) }
+            }
+            outputs.push(move hits)
+        }
+    }
+    let time = std.sys.Clock.now() - started
+    std.sys.Stdio.eprintln("INDEX $elapsed $time ${notes.len()}")
+    std.sys.Stdio.eprintln("EDGES ${std.json.encode(links)}")
+    std.sys.Stdio.eprintln("RESULTS ${std.json.encode(outputs)}")
+}
