@@ -13,7 +13,7 @@ export class VaultIndex {
   private pending: Pending[] = [];
   private changes = new Map<string, boolean>();
   private failure?: Error;
-  private building?: Promise<GraphData>;
+  private cachedGraph?: Promise<GraphData>;
 
   constructor(readonly root: string) {
     const helper = process.resourcesPath && process.platform === 'darwin' && process.arch === 'arm64'
@@ -35,7 +35,7 @@ export class VaultIndex {
   change(file: string, present: boolean) {
     const key = normalizeRelativePath(path.normalize(file));
     if (!isMarkdownFile(key) || key.split('/').some(p => p.startsWith('.') || IGNORE_DIRS.includes(p))) return;
-    this.building = undefined;
+    this.cachedGraph = undefined;
     this.changes.set(key, present);
   }
 
@@ -53,19 +53,21 @@ export class VaultIndex {
   }
 
   graph() {
-    // The renderer and watcher both request the initial graph on vault open.
-    if (!this.building) {
-      const graph = (this.request() as Promise<GraphData>).finally(() => {
-        if (this.building === graph) this.building = undefined;
+    // Reuse the in-flight or clean graph build until a file changes.
+    if (!this.cachedGraph) {
+      const graph = this.request() as Promise<GraphData>;
+      this.cachedGraph = graph;
+      graph.catch(() => {
+        if (this.cachedGraph === graph) this.cachedGraph = undefined;
       });
-      this.building = graph;
     }
-    return this.building;
+    return this.cachedGraph;
   }
 
   close(error = new Error('Vault index closed')) {
     if (this.failure) return;
     this.failure = error;
+    this.cachedGraph = undefined;
     for (const item of this.pending.splice(0)) item.reject(error);
     void this.worker.terminate();
     if (active === this) active = undefined;
@@ -76,6 +78,10 @@ let active: VaultIndex | undefined;
 
 export function currentIndex(root: string) {
   return active?.root === path.resolve(root) ? active : undefined;
+}
+
+export function ensureIndex(root: string) {
+  return currentIndex(root) ?? startIndex(root);
 }
 
 export function startIndex(root: string) {

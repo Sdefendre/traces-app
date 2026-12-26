@@ -1,13 +1,20 @@
 'use client';
 
-import { useEffect, useMemo, useRef, type RefObject } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, type RefObject } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import { EffectComposer, Bloom } from '@react-three/postprocessing';
 import { GraphScene } from './GraphScene';
-import { ClusterScene } from './ClusterScene';
-import { TerrainScene } from './TerrainScene';
-import { ParticleScene } from './ParticleScene';
+
+const ClusterScene = lazy(() =>
+  import('./ClusterScene').then((m) => ({ default: m.ClusterScene }))
+);
+const TerrainScene = lazy(() =>
+  import('./TerrainScene').then((m) => ({ default: m.TerrainScene }))
+);
+const ParticleScene = lazy(() =>
+  import('./ParticleScene').then((m) => ({ default: m.ParticleScene }))
+);
 
 import { BackgroundField } from './BackgroundField';
 import { GraphEmptyState } from './GraphEmptyState';
@@ -92,6 +99,8 @@ export function KnowledgeGraph() {
   const rotateSpeed = useGraphStore((state) => state.settings.rotateSpeed);
   const viewMode = useGraphStore((state) => state.viewMode);
   const hasNotes = useVaultStore((state) => state.graphData.nodes.length > 0);
+  const hasFiles = useVaultStore((state) => state.files.length > 0);
+  const graphLoading = useVaultStore((state) => state.graphLoading);
   const prefersReducedMotion = usePrefersReducedMotion();
   const controlsRef = useRef<GraphControls>(null);
   const zoomAnimatingRef = useRef(false);
@@ -143,9 +152,11 @@ export function KnowledgeGraph() {
         <ResetFramingOnViewChange viewMode={viewMode} controlsRef={controlsRef} />
 
         {viewMode === 'galaxy' && <GraphScene controlsRef={controlsRef} />}
-        {viewMode === 'terrain' && <TerrainScene controlsRef={controlsRef} />}
-        {viewMode === 'cluster' && <ClusterScene controlsRef={controlsRef} />}
-        {viewMode === 'particle' && <ParticleScene controlsRef={controlsRef} />}
+        <Suspense fallback={null}>
+          {viewMode === 'terrain' && <TerrainScene controlsRef={controlsRef} />}
+          {viewMode === 'cluster' && <ClusterScene controlsRef={controlsRef} />}
+          {viewMode === 'particle' && <ParticleScene controlsRef={controlsRef} />}
+        </Suspense>
 
         {/* Bloom disabled in low power mode — post-processing is GPU-intensive */}
         {!lowPowerMode && (
@@ -160,7 +171,7 @@ export function KnowledgeGraph() {
         )}
       </Canvas>
 
-      {!hasNotes && <GraphEmptyState />}
+      {!hasNotes && !hasFiles && !graphLoading && <GraphEmptyState />}
     </div>
   );
 }

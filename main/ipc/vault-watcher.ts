@@ -1,10 +1,10 @@
 import type { BrowserWindow } from 'electron';
 import path from 'path';
-import { watch, FSWatcher } from 'chokidar';
+import type { FSWatcher } from 'chokidar';
 import { isMarkdownFile } from '../../shared/paths';
 import { IGNORE_DIRS } from './file-system';
 import { toRelativeVaultPath } from './path-utils';
-import { resetVaultFileCache, startIndex } from './vault-file-cache';
+import { currentIndex, resetVaultFileCache, startIndex } from './vault-file-cache';
 
 let watcher: FSWatcher | null = null;
 let rebuildTimer: ReturnType<typeof setTimeout> | null = null;
@@ -38,10 +38,23 @@ export async function startVaultWatcher(
   vaultRoot: string,
   getWindow: () => BrowserWindow | null
 ) {
-  await stopVaultWatcher();
-  const gen = generation;
   const resolvedRoot = path.resolve(vaultRoot);
-  const index = startIndex(resolvedRoot);
+  const existingIndex = !watcher ? currentIndex(resolvedRoot) : undefined;
+  if (existingIndex) {
+    generation += 1;
+    if (rebuildTimer) {
+      clearTimeout(rebuildTimer);
+      rebuildTimer = null;
+    }
+  } else {
+    await stopVaultWatcher();
+  }
+  const gen = generation;
+  const index = existingIndex ?? startIndex(resolvedRoot);
+
+  // Lazy-load chokidar so initial BrowserWindow creation never pays its require cost.
+  const { watch } = await import('chokidar');
+  if (!isCurrent(gen)) return;
 
   // Watch before the first scan so files created during that scan are not missed.
   watcher = watch(resolvedRoot, {

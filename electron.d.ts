@@ -1,6 +1,7 @@
 export interface ElectronAPI {
   listFiles: () => Promise<string[]>;
   listFolders?: () => Promise<string[]>;
+  listEntries?: () => Promise<{ files: string[]; folders: string[] }>;
   readFile: (filePath: string) => Promise<string>;
   writeFile: (filePath: string, content: string) => Promise<void>;
   createFile: (filePath: string, content?: string) => Promise<void>;

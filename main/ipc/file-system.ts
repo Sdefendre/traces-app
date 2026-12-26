@@ -21,47 +21,42 @@ async function safePath(filePath: string): Promise<string> {
   return realpathInsideRoot(vaultRoot, filePath);
 }
 
-export async function listFiles(): Promise<string[]> {
+export async function listVaultEntries(): Promise<{ files: string[]; folders: string[] }> {
   const files: string[] = [];
+  const folders: string[] = [];
 
   async function walk(dir: string) {
     const entries = await fs.readdir(dir, { withFileTypes: true });
+    const subdirs: string[] = [];
     for (const entry of entries) {
       if (entry.name.startsWith('.') || IGNORE_DIRS.includes(entry.name)) {
         continue;
       }
       const fullPath = path.join(dir, entry.name);
       if (entry.isDirectory()) {
-        await walk(fullPath);
+        folders.push(normalizeRelativePath(path.relative(vaultRoot, fullPath)));
+        subdirs.push(fullPath);
       } else if (entry.isFile() && isMarkdownFile(entry.name)) {
         files.push(normalizeRelativePath(path.relative(vaultRoot, fullPath)));
       }
     }
-  }
-
-  await walk(vaultRoot);
-  return files.sort();
-}
-
-export async function listFolders(): Promise<string[]> {
-  const folders: string[] = [];
-
-  async function walk(dir: string) {
-    const entries = await fs.readdir(dir, { withFileTypes: true });
-    for (const entry of entries) {
-      if (entry.name.startsWith('.') || IGNORE_DIRS.includes(entry.name)) {
-        continue;
-      }
-      if (entry.isDirectory()) {
-        const fullPath = path.join(dir, entry.name);
-        folders.push(normalizeRelativePath(path.relative(vaultRoot, fullPath)));
-        await walk(fullPath);
-      }
+    for (let i = 0; i < subdirs.length; i += 16) {
+      await Promise.all(subdirs.slice(i, i + 16).map(walk));
     }
   }
 
   await walk(vaultRoot);
-  return folders.sort();
+  files.sort();
+  folders.sort();
+  return { files, folders };
+}
+
+export async function listFiles(): Promise<string[]> {
+  return (await listVaultEntries()).files;
+}
+
+export async function listFolders(): Promise<string[]> {
+  return (await listVaultEntries()).folders;
 }
 
 export async function readFile(filePath: string): Promise<string> {

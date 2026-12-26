@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useCallback, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { useVaultStore } from '@/stores/vault-store';
 import { useUIStore } from '@/stores/ui-store';
 import { useGraphStore } from '@/stores/graph-store';
@@ -11,16 +12,27 @@ import { consumePendingRename } from '@/lib/pending-renames';
 import { SEARCH_NOTES_EVENT } from '@/lib/webmcp';
 import { useSettingsStore, flushPendingSettingsSave } from '@/stores/settings-store';
 import { FileTree } from '@/components/sidebar/FileTree';
-import { KnowledgeGraph } from '@/components/graph/KnowledgeGraph';
 import { ViewToggle } from '@/components/graph/ViewToggle';
 import { ShapePicker } from '@/components/graph/ShapePicker';
 import { EditorPanel } from '@/components/editor/EditorPanel';
-import { ChatPanel } from '@/components/chat/ChatPanel';
-import { SettingsPanel } from '@/components/settings/SettingsPanel';
 import { Button } from '@/components/ui/button';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { useWebMcpTools } from '@/hooks/useWebMcpTools';
 import { ChevronRight, ChevronLeft, Minus, Plus, Maximize, X, Settings } from 'lucide-react';
+
+// Split heavy / initially closed panels out of the initial shell chunk.
+const KnowledgeGraph = dynamic(
+  () => import('@/components/graph/KnowledgeGraph').then((m) => ({ default: m.KnowledgeGraph })),
+  { ssr: false }
+);
+const ChatPanel = dynamic(
+  () => import('@/components/chat/ChatPanel').then((m) => ({ default: m.ChatPanel })),
+  { ssr: false }
+);
+const SettingsPanel = dynamic(
+  () => import('@/components/settings/SettingsPanel').then((m) => ({ default: m.SettingsPanel })),
+  { ssr: false }
+);
 
 /** Narrowest the graph may get before Notes/Chat start shrinking; keeps both toolbars from overlapping. */
 const GRAPH_MIN_WIDTH = 320;

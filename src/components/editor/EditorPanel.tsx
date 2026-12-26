@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { useEditorStore } from '@/stores/editor-store';
 import { useVaultStore } from '@/stores/vault-store';
 import { useUIStore } from '@/stores/ui-store';
@@ -9,10 +10,17 @@ import { buildNewNotePath, noteTitleFromName } from '@/lib/paths';
 import { resolveWikiLinkTarget, sanitizeNoteTitle, wikiLinkNoteName } from '@/lib/wiki-links';
 import { computeNoteStats } from '@/lib/note-stats';
 import { SEARCH_NOTES_EVENT } from '@/lib/webmcp';
-import { MarkdownEditor } from './MarkdownEditor';
-import { MarkdownPreview } from './MarkdownPreview';
 import { Button } from '@/components/ui/button';
 import { ChevronLeft, X, Sun, Moon, Plus, Eye, EyeOff, MessageCircle } from 'lucide-react';
+
+const MarkdownEditor = dynamic(
+  () => import('./MarkdownEditor').then((m) => ({ default: m.MarkdownEditor })),
+  { ssr: false }
+);
+const MarkdownPreview = dynamic(
+  () => import('./MarkdownPreview').then((m) => ({ default: m.MarkdownPreview })),
+  { ssr: false }
+);
 
 export function EditorPanel() {
   const { tabs, activeTabId, openFile, closeTab } = useEditorStore();
