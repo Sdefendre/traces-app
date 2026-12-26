@@ -9,6 +9,12 @@ Traces is a product of **Defendre Solutions LLC**.
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-25
+
+### Fixed
+- Include the AI SDK’s Zod runtime dependency in desktop packages. Its absence prevented the main window from opening in 0.2.2.
+- Verify the packaged AI SDK and vault worker during packaging. Apply an ad hoc signature to the macOS bundle before distribution signing.
+
 ## [0.2.2] - 2026-12-25
 
 ### Performance
