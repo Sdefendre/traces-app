@@ -16,7 +16,9 @@ export class VaultIndex {
   private building?: Promise<GraphData>;
 
   constructor(readonly root: string) {
-    this.worker = new Worker(path.join(__dirname, 'vault-index-worker.js'), { workerData: root });
+    const helper = process.resourcesPath && process.platform === 'darwin' && process.arch === 'arm64'
+      ? path.join(process.resourcesPath, 'traces-index') : undefined;
+    this.worker = new Worker(path.join(__dirname, 'vault-index-worker.js'), { workerData: { root, helper } });
     this.worker.on('message', ({ result, error }) => {
       const next = this.pending.shift();
       if (!next) return;

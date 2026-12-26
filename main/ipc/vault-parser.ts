@@ -76,7 +76,10 @@ export function parseNote(content: string): NoteMetadata {
   return { fileSize: content.length, targets };
 }
 
-export function buildGraph(files: string[], notes: ReadonlyMap<string, NoteMetadata>): GraphData {
+export function buildGraph(
+  files: string[], notes: ReadonlyMap<string, NoteMetadata>,
+  relationships?: { ids: number[]; siblingEnd: number },
+): GraphData {
   const nodes: GraphNode[] = [];
   const edges: GraphEdge[] = [];
   const edgeSet = new Set<string>();
@@ -157,14 +160,6 @@ export function buildGraph(files: string[], notes: ReadonlyMap<string, NoteMetad
     folderGroups.get(dir)!.push(pathToId.get(normalized)!);
   }
 
-  for (const [, siblings] of folderGroups) {
-    for (let i = 0; i < siblings.length; i++) {
-      for (let j = i + 1; j < siblings.length; j++) {
-        addEdge(siblings[i], siblings[j], 'folder-sibling', 0.3);
-      }
-    }
-  }
-
   // Cross-folder bridge edges: connect closest files between different top-level folders
   const topLevelGroups = new Map<string, string[]>();
   for (const file of files) {
@@ -174,15 +169,36 @@ export function buildGraph(files: string[], notes: ReadonlyMap<string, NoteMetad
     topLevelGroups.get(topDir)!.push(pathToId.get(normalized)!);
   }
 
-  const topDirs = [...topLevelGroups.keys()];
-  for (let i = 0; i < topDirs.length; i++) {
-    for (let j = i + 1; j < topDirs.length; j++) {
-      const groupA = topLevelGroups.get(topDirs[i])!;
-      const groupB = topLevelGroups.get(topDirs[j])!;
-      // Connect first 3 nodes of each group as bridges
-      const bridgeCount = Math.min(3, groupA.length, groupB.length);
-      for (let k = 0; k < bridgeCount; k++) {
-        addEdge(groupA[k], groupB[k], 'cross-folder', 0.15);
+  if (relationships) {
+    // Each pair is unique within its type by construction. Wiki links can
+    // coexist with folder edges between the same two nodes.
+    const { ids, siblingEnd } = relationships;
+    for (let i = 0; i < ids.length; i += 2) {
+      const sibling = i < siblingEnd;
+      edges.push({
+        source: nodes[ids[i]].id, target: nodes[ids[i + 1]].id,
+        type: sibling ? 'folder-sibling' : 'cross-folder', strength: sibling ? 0.3 : 0.15,
+      });
+    }
+  } else {
+    for (const [, siblings] of folderGroups) {
+      for (let i = 0; i < siblings.length; i++) {
+        for (let j = i + 1; j < siblings.length; j++) {
+          addEdge(siblings[i], siblings[j], 'folder-sibling', 0.3);
+        }
+      }
+    }
+
+    const topDirs = [...topLevelGroups.keys()];
+    for (let i = 0; i < topDirs.length; i++) {
+      for (let j = i + 1; j < topDirs.length; j++) {
+        const groupA = topLevelGroups.get(topDirs[i])!;
+        const groupB = topLevelGroups.get(topDirs[j])!;
+        // Connect first 3 nodes of each group as bridges
+        const bridgeCount = Math.min(3, groupA.length, groupB.length);
+        for (let k = 0; k < bridgeCount; k++) {
+          addEdge(groupA[k], groupB[k], 'cross-folder', 0.15);
+        }
       }
     }
   }
