@@ -105,9 +105,7 @@ function buildSystemPrompt(
 // File-modifying tools that should trigger a refresh
 const FILE_MODIFYING_TOOLS = new Set(['write_file', 'edit_file', 'delete_file']);
 
-// ---------------------------------------------------------------------------
 // Tool color mapping
-// ---------------------------------------------------------------------------
 const TOOL_COLORS: Record<string, string> = {
   read_file: '#3b82f6',
   write_file: '#22c55e',
@@ -123,9 +121,7 @@ function getToolColor(name: string): string {
   return TOOL_COLORS[name] ?? '#6b7280';
 }
 
-// ---------------------------------------------------------------------------
 // ToolCallCard
-// ---------------------------------------------------------------------------
 function ToolCallCard({ toolCall }: { toolCall: ChatToolCall }) {
   const [expanded, setExpanded] = useState(false);
   const borderColor = getToolColor(toolCall.name);
@@ -208,9 +204,7 @@ function ToolCallCard({ toolCall }: { toolCall: ChatToolCall }) {
   );
 }
 
-// ---------------------------------------------------------------------------
 // ChatPanel
-// ---------------------------------------------------------------------------
 export function ChatPanel() {
   const toggleChat = useUIStore((s) => s.toggleChat);
   const refreshFiles = useVaultStore((s) => s.refreshFiles);

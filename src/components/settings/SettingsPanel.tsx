@@ -46,9 +46,7 @@ function formatChatGptAccountLabel(account: ChatGptAccountSummary): string {
   return account.email || account.name || account.clientId.slice(0, 12);
 }
 
-// ---------------------------------------------------------------------------
 // Shared row components — accessible labels + focus-visible rings
-// ---------------------------------------------------------------------------
 
 function SliderRow({
   label,
@@ -119,9 +117,7 @@ function SectionHeader({ children }: { children: React.ReactNode }) {
   );
 }
 
-// ---------------------------------------------------------------------------
 // Password input with show/hide
-// ---------------------------------------------------------------------------
 
 function ApiKeyInput({
   label,
@@ -164,9 +160,7 @@ function ApiKeyInput({
   );
 }
 
-// ---------------------------------------------------------------------------
 // Model labels
-// ---------------------------------------------------------------------------
 
 const MODEL_LABELS: Record<string, string> = {
   'claude-opus-4-6': 'Opus 4.6',
@@ -184,9 +178,7 @@ const MODEL_LABELS: Record<string, string> = {
   'gemini-2.5-pro': 'Gemini 2.5 Pro',
 };
 
-// ---------------------------------------------------------------------------
 // Section navigation
-// ---------------------------------------------------------------------------
 
 type Section = 'ai' | 'editor' | 'graph' | 'general';
 
@@ -197,9 +189,7 @@ const SECTIONS: { id: Section; label: string; icon: React.ComponentType<{ classN
   { id: 'general', label: 'General', icon: Cog },
 ];
 
-// ---------------------------------------------------------------------------
 // Model checklist for a provider
-// ---------------------------------------------------------------------------
 
 function statusTone(
   status: ByoAgentStatus | undefined,
@@ -297,18 +287,14 @@ function ModelChecklist({
   );
 }
 
-// ---------------------------------------------------------------------------
 // Styled input wrapper
-// ---------------------------------------------------------------------------
 const inputClass =
   'w-full text-sm rounded-lg px-4 py-3 bg-white/[0.05] border border-white/[0.1] text-zinc-100 placeholder:text-zinc-600 focus-visible:outline-none focus-visible:border-[#6366f1]/60 focus-visible:ring-1 focus-visible:ring-ring transition-all';
 
 const selectClass =
   'w-full text-sm rounded-lg px-4 py-3 bg-white/[0.05] border border-white/[0.1] text-zinc-100 focus-visible:outline-none focus-visible:border-[#6366f1]/60 focus-visible:ring-1 focus-visible:ring-ring cursor-pointer appearance-none';
 
-// ---------------------------------------------------------------------------
 // SettingsPanel (full-screen overlay)
-// ---------------------------------------------------------------------------
 
 export function SettingsPanel() {
   // Granular selectors so unrelated store updates (e.g. graph zoom) never re-render Settings

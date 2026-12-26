@@ -46,9 +46,7 @@ function asJson(value: unknown): string {
   return JSON.stringify(value);
 }
 
-// ---------------------------------------------------------------------------
 // 1. Encryption-unavailable write: refuse to persist plaintext
-// ---------------------------------------------------------------------------
 {
   const storage = createStorage(false);
 
@@ -95,9 +93,7 @@ function asJson(value: unknown): string {
   assert.equal(asJson(encoded.apiKeys).includes(SECRET), false);
 }
 
-// ---------------------------------------------------------------------------
 // 2. Encryption-unavailable read: encrypted blobs stay unread, not leaked
-// ---------------------------------------------------------------------------
 {
   const unlocked = createStorage(true);
   const locked = createStorage(false);
@@ -123,9 +119,7 @@ function asJson(value: unknown): string {
   assert.equal(roundTrip.shouldRewrite, false);
 }
 
-// ---------------------------------------------------------------------------
 // 3. Legacy plaintext: migrate when encryption works, otherwise ignore/delete
-// ---------------------------------------------------------------------------
 {
   const storage = createStorage(true);
   const legacy = decryptSecret(SECRET, storage);
@@ -185,9 +179,7 @@ function asJson(value: unknown): string {
   assert.equal(decryptSecret(undefined, createStorage(true)).value, null);
 }
 
-// ---------------------------------------------------------------------------
 // 4. Auth-token disk merge while encryption is unavailable
-// ---------------------------------------------------------------------------
 {
   const cipher = `${SECRET_ENC_PREFIX}keep-me`;
   assert.equal(
@@ -233,9 +225,7 @@ function asJson(value: unknown): string {
   assert.equal(asJson(encoded.apiKeys).includes(SECRET), false);
 }
 
-// ---------------------------------------------------------------------------
 // 5. Clearing an API key must delete it when encryption is available
-// ---------------------------------------------------------------------------
 {
   const storage = createStorage(true);
   const existingCipher = encryptSecret(SECRET, storage);
@@ -255,9 +245,7 @@ function asJson(value: unknown): string {
   assert.equal(asJson(cleared.apiKeys).includes(OTHER_SECRET), false);
 }
 
-// ---------------------------------------------------------------------------
 // 6. Status + metadata stripping so the warning never lands in settings.json
-// ---------------------------------------------------------------------------
 {
   const unavailable = getSecretStorageStatus(createStorage(false));
   assert.equal(unavailable.encryptionAvailable, false);
@@ -276,9 +264,7 @@ function asJson(value: unknown): string {
   assert.equal(stripped.editorFontSize, 16);
 }
 
-// ---------------------------------------------------------------------------
 // 7. Call-site regression: main process must not fall back to plaintext
-// ---------------------------------------------------------------------------
 {
   const root = path.resolve(__dirname, '../../..');
   const handlers = readFileSync(path.join(root, 'main/ipc/handlers.ts'), 'utf8');

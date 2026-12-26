@@ -19,9 +19,7 @@ import {
   type ChatProvider,
 } from '../../../../shared/chat-providers';
 
-// ---------------------------------------------------------------------------
 // Types
-// ---------------------------------------------------------------------------
 
 interface ChatRequest {
   messages: ChatMessage[];
@@ -33,9 +31,7 @@ interface ChatRequest {
   ollamaEndpoint?: string;
 }
 
-// ---------------------------------------------------------------------------
 // File system helpers
-// ---------------------------------------------------------------------------
 
 const IGNORE_DIRS = ['Google-Drive', 'node_modules'];
 
@@ -77,9 +73,7 @@ function createRouteToolExecutor(vaultRoot: string) {
   });
 }
 
-// ---------------------------------------------------------------------------
 // Route handler
-// ---------------------------------------------------------------------------
 
 export async function POST(req: Request) {
   return handleChatRoute((await req.json()) as ChatRequest);

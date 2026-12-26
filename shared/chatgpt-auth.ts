@@ -87,9 +87,7 @@ export function isChatGptUsageLimitMessage(message: string): boolean {
   );
 }
 
-// ---------------------------------------------------------------------------
 // Pure SIWC OAuth, JWT claims, model catalog, SSE & error helpers
-// ---------------------------------------------------------------------------
 
 export const TERMINAL_REFRESH_ERROR_CODES: ReadonlySet<string> = new Set([
   'invalid_grant',

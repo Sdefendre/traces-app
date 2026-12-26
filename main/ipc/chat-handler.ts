@@ -23,9 +23,7 @@ import {
 } from '../../shared/chat-providers';
 import type { LanguageModel } from 'ai';
 
-// ---------------------------------------------------------------------------
 // Types
-// ---------------------------------------------------------------------------
 
 interface ChatRequest {
   messages: ChatMessage[];
@@ -38,15 +36,11 @@ interface ChatRequest {
   languageModel?: LanguageModel;
 }
 
-// ---------------------------------------------------------------------------
 // Tool execution — uses file-system.ts functions
-// ---------------------------------------------------------------------------
 
 const executeTool = createVaultToolExecutor({ searchFiles, listFiles, readFile, writeFile, deleteFile });
 
-// ---------------------------------------------------------------------------
 // Main handler — exported for IPC registration
-// ---------------------------------------------------------------------------
 
 export async function handleChat(opts: ChatRequest): Promise<ChatResult> {
   const {
