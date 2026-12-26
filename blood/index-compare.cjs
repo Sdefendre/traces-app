@@ -1,0 +1,76 @@
+// Run with Node in the same directory as the released app and Blood binary.
+const fs = require('node:fs')
+const path = require('node:path')
+const os = require('node:os')
+const assert = require('node:assert/strict')
+const electron = path.resolve('Traces.app/Contents/MacOS/Traces')
+const native = path.resolve('TracesBlood')
+
+async function released() {
+  const { startIndex } = require(path.join(__dirname, 'Traces.app/Contents/Resources/app.asar/main/dist/main/ipc/vault-file-cache.js'))
+  const start = process.hrtime.bigint()
+  const index = startIndex(process.cwd())
+  try {
+    const graph = await index.graph()
+    const elapsed = process.hrtime.bigint() - start
+    const paths = new Map(graph.nodes.map(n => [n.id, n.path]))
+    const edges = graph.edges.filter(e => e.type === 'wiki-link').map(e => paths.get(e.source) + '>' + paths.get(e.target))
+    const results = []
+    const before = process.hrtime.bigint()
+    for (let i = 0; i < 10; i++) {
+      for (const q of ['CAFÉ', 'tally-17.', 'no-such-text', 'synthetic', '[[draft0]]']) results.push(await index.search(q))
+    }
+    const search = process.hrtime.bigint() - before
+    console.error('INDEX', Number(elapsed), Number(search), graph.nodes.length)
+    console.error('EDGES', JSON.stringify(edges))
+    console.error('RESULTS', JSON.stringify(results))
+  } finally { index.close() }
+}
+
+function compare(n) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'traces-synthetic-'))
+  const cwd = path.join(home, 'vault')
+  const edges = []
+  const files = []
+  const file = i => 'Set' + Math.floor(i / 32) + '/Draft' + i + '.md'
+  try {
+    for (let i = 0; i < n; i++) {
+      const target = (i + 1) % n
+      const content = '# Draft ' + i + '\n[[Draft' + target + ']]\n`[[Draft4]]`\n~~~\n[[Draft7]]\n~~~\n' +
+        (i % 7 ? '' : 'Café\n') + 'tally-' + i % 37 + '.\n' + 'Synthetic Markdown content. '.repeat(140)
+      const dest = path.join(cwd, file(i))
+      fs.mkdirSync(path.dirname(dest), {recursive: true})
+      fs.writeFileSync(dest, content)
+      edges.push(file(i) + '>' + file(target))
+      files.push([file(i), content.toLowerCase()])
+    }
+    edges.sort()
+    const expected = ['café', 'tally-17.', 'no-such-text', 'synthetic', '[[draft0]]'].map(q => files.filter(([, text]) => text.includes(q)).map(([p]) => p).sort())
+    const samples = [[], []]
+    for (let round = 0; round < 8; round++) {
+      for (const id of round % 2 ? [1,0] : [0,1]) {
+        const env = { HOME: home, TMPDIR: home + '/', PATH: '/usr/bin:/bin', TRACES_VAULT_DIR: cwd, TRACES_SYNTHETIC_BENCH: '1' }
+        if (!id) env.ELECTRON_RUN_AS_NODE = '1'
+        const result = require('node:child_process').spawnSync(id ? native : electron, id ? [] : [__filename, '--released'], {
+          cwd, env, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, timeout: 60000
+        })
+        if (result.status !== 0) throw result.error || Error(result.stderr.slice(0, 900))
+        const lines = result.stderr.split('\n')
+        const read = key => lines.find(l => l.startsWith(key + ' ')).slice(key.length + 1)
+        const [cold, warm, count] = read('INDEX').split(' ').map(Number)
+        assert.equal(count, n)
+        assert.deepEqual(JSON.parse(read('EDGES')).sort(), edges)
+        const actual = JSON.parse(read('RESULTS'))
+        assert.equal(actual.length, 50)
+        actual.forEach((hits, i) => assert.deepEqual(hits.sort(), expected[i % 5]))
+        if (round) samples[id].push([cold / 1e6, warm / 1e6])
+      }
+    }
+    for (let id = 0; id < 2; id++) {
+      const median = col => samples[id].map(r => r[col]).sort((a,b) => a-b)[3]
+      console.log('PARITY_OK', n, id ? 'Blood' : 'Electron', 'INDEX_MS', median(0), 'SEARCH_50_MS', median(1), JSON.stringify(samples[id]))
+    }
+  } finally { fs.rmSync(home, {recursive: true, force: true}) }
+}
+if (process.argv[2] === '--released') released().catch(err => { console.error(err); process.exitCode = 1 })
+else for (const size of [256, 2048]) compare(size)

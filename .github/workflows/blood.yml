@@ -43,4 +43,5 @@ jobs:
           echo "a73b953726b1442228fcec8f8ab962f1fd2f8d0d798700340b1c001e82734166  old.zip" | shasum -a 256 -c -
           ditto -x -k old.zip .
           du -sk Traces.app TracesBlood
+          node index-compare.cjs
           swift compare.swift
