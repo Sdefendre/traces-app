@@ -222,6 +222,51 @@ async function main() {
     await fs.rm(gapBase, { recursive: true, force: true });
   }
 
+  // A failed startup rescan must not hide a graph that already built, and the
+  // watcher must still publish that graph to the renderer.
+  const failBase = await fs.mkdtemp(path.join(os.tmpdir(), 'traces-watcher-rescan-fail-'));
+  try {
+    await fs.writeFile(path.join(failBase, 'Keep.md'), '# Keep\n', 'utf8');
+    setVaultRoot(failBase);
+    resetVaultFileCache();
+    const earlyIndex = startIndex(failBase);
+    const first = await earlyIndex.readGraph();
+    assert.deepEqual(first.nodes.map((node) => node.id), ['Keep.md']);
+
+    await fs.rm(failBase, { recursive: true, force: true });
+    await assert.rejects(() => earlyIndex.rescan());
+    const recovered = await earlyIndex.readGraph();
+    assert.deepEqual(recovered.nodes.map((node) => node.id), ['Keep.md']);
+
+    await fs.mkdir(failBase, { recursive: true });
+    await fs.writeFile(path.join(failBase, 'Keep.md'), '# Keep\n', 'utf8');
+    let failGraph: GraphData | null = null;
+    const failWin = {
+      isDestroyed: () => false,
+      webContents: {
+        send: (channel: string, payload: unknown) => {
+          if (channel === 'vault:graphUpdate') {
+            failGraph = payload as GraphData;
+          }
+        },
+      },
+    } as unknown as import('electron').BrowserWindow;
+
+    const originalRescan = earlyIndex.rescan.bind(earlyIndex);
+    earlyIndex.rescan = async () => {
+      throw new Error('startup rescan failed');
+    };
+    await startVaultWatcher(failBase, () => failWin);
+    earlyIndex.rescan = originalRescan;
+    const published = failGraph as GraphData | null;
+    assert.ok(published, 'failed startup rescan must still publish a graph');
+    assert.deepEqual(published.nodes.map((node) => node.id), ['Keep.md']);
+  } finally {
+    await stopVaultWatcher();
+    resetVaultFileCache();
+    await fs.rm(failBase, { recursive: true, force: true });
+  }
+
   console.log('vault-watcher verification passed');
 }
 

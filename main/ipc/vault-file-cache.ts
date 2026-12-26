@@ -14,6 +14,7 @@ export class VaultIndex {
   private changes = new Map<string, boolean>();
   private failure?: Error;
   private cachedGraph?: Promise<GraphData>;
+  private lastGraph?: GraphData;
 
   constructor(readonly root: string) {
     const helper = process.resourcesPath && process.platform === 'darwin' && process.arch === 'arm64'
@@ -57,11 +58,42 @@ export class VaultIndex {
     if (!this.cachedGraph) {
       const graph = this.request() as Promise<GraphData>;
       this.cachedGraph = graph;
-      graph.catch(() => {
-        if (this.cachedGraph === graph) this.cachedGraph = undefined;
-      });
+      graph.then(
+        (data) => {
+          this.lastGraph = data;
+        },
+        () => {
+          if (this.cachedGraph === graph) this.cachedGraph = undefined;
+        },
+      );
     }
     return this.cachedGraph;
+  }
+
+  async readGraph() {
+    // Prefer the latest build, but keep a successful earlier graph if a
+    // follow-up rescan or rebuild fails.
+    const first = this.graph();
+    try {
+      const graph = await first;
+      const latest = this.graph();
+      if (latest === first) return graph;
+      try {
+        return await latest;
+      } catch {
+        return graph;
+      }
+    } catch (error) {
+      if (this.cachedGraph && this.cachedGraph !== first) {
+        try {
+          return await this.cachedGraph;
+        } catch {
+          // Fall through to the last successful graph, if any.
+        }
+      }
+      if (this.lastGraph) return this.lastGraph;
+      throw error;
+    }
   }
 
   rescan() {
@@ -69,9 +101,14 @@ export class VaultIndex {
     this.cachedGraph = undefined;
     const graph = this.request(undefined, true) as Promise<GraphData>;
     this.cachedGraph = graph;
-    graph.catch(() => {
-      if (this.cachedGraph === graph) this.cachedGraph = undefined;
-    });
+    graph.then(
+      (data) => {
+        this.lastGraph = data;
+      },
+      () => {
+        if (this.cachedGraph === graph) this.cachedGraph = undefined;
+      },
+    );
     return graph;
   }
 
@@ -79,6 +116,7 @@ export class VaultIndex {
     if (this.failure) return;
     this.failure = error;
     this.cachedGraph = undefined;
+    this.lastGraph = undefined;
     for (const item of this.pending.splice(0)) item.reject(error);
     void this.worker.terminate();
     if (active === this) active = undefined;

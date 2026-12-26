@@ -70,7 +70,7 @@ export async function startVaultWatcher(
 
   const pushGraph = async () => {
     try {
-      const graph = await index.graph();
+      const graph = await index.readGraph();
       const win = getWindow();
       if (isCurrent(gen) && win && !win.isDestroyed()) {
         win.webContents.send('vault:graphUpdate', graph);
@@ -98,7 +98,13 @@ export async function startVaultWatcher(
 
   // The renderer may already have indexed this vault. ignoreInitial hides
   // files that changed before watch() started, so rebuild from disk once.
-  if (existingIndex) await index.rescan();
+  if (existingIndex) {
+    try {
+      await index.rescan();
+    } catch (error) {
+      if (isCurrent(gen)) console.error('Error rescanning vault:', error);
+    }
+  }
   await pushGraph();
 }
 
