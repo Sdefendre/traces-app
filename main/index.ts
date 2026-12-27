@@ -2,8 +2,8 @@ import { app, BrowserWindow, dialog, ipcMain, screen } from 'electron';
 import path from 'path';
 import fs from 'node:fs';
 import {
-  loadSettings,
   persistVaultPath,
+  readSavedVaultPath,
   registerIpcHandlers,
 } from './ipc/handlers';
 import { setVaultRoot } from './ipc/file-system';
@@ -74,8 +74,7 @@ function resolveInitialVaultPath(): string {
     return explicit;
   }
 
-  const settings = loadSettings();
-  const saved = typeof settings.vaultPath === 'string' ? settings.vaultPath.trim() : '';
+  const saved = readSavedVaultPath();
   if (saved) {
     const resolvedSaved = path.resolve(saved);
     try {
@@ -102,8 +101,29 @@ let isQuitting = false;
 let allowClose = false;
 let flushPurpose: 'quit' | 'close' | null = null;
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
+let watcherStartTimer: ReturnType<typeof setTimeout> | null = null;
 
 const FLUSH_TIMEOUT_MS = 4000;
+
+function cancelDeferredWatcherStart() {
+  if (watcherStartTimer) {
+    clearTimeout(watcherStartTimer);
+    watcherStartTimer = null;
+  }
+}
+
+function scheduleVaultWatcherStart(targetVaultPath: string) {
+  cancelDeferredWatcherStart();
+  // Yield one macrotask so AppKit/WindowServer can present the initial window
+  // before loading chokidar and spawning the vault index worker.
+  watcherStartTimer = setTimeout(() => {
+    watcherStartTimer = null;
+    if (isQuitting || !mainWindow || mainWindow.isDestroyed() || vaultPath !== targetVaultPath) {
+      return;
+    }
+    void startVaultWatcher(targetVaultPath, () => mainWindow);
+  }, 0);
+}
 
 function createWindow() {
   const { width, height } = screen.getPrimaryDisplay().workAreaSize;
@@ -202,6 +222,7 @@ function finishFlush(saved: boolean) {
   if (purpose === 'quit') {
     isQuitting = true;
     allowClose = true;
+    cancelDeferredWatcherStart();
     void stopVaultWatcher();
     resetVaultFileCache();
     app.quit();
@@ -217,7 +238,7 @@ app.whenReady().then(() => {
   vaultPath = resolveInitialVaultPath();
   registerIpcHandlers(vaultPath);
   createWindow();
-  void startVaultWatcher(vaultPath, () => mainWindow);
+  scheduleVaultWatcherStart(vaultPath);
 
   // IPC handler: open a native folder picker and switch the vault root
   ipcMain.handle('vault:openFolder', async () => {
@@ -245,6 +266,7 @@ app.whenReady().then(() => {
     }
 
     // Cold restart: new vault requires full cache reset
+    cancelDeferredWatcherStart();
     await stopVaultWatcher();
     resetVaultFileCache();
     void startVaultWatcher(selectedPath, () => mainWindow);
@@ -268,6 +290,7 @@ ipcMain.handle('app:ready-to-quit', (_event, saved?: boolean) => {
 });
 
 app.on('window-all-closed', () => {
+  cancelDeferredWatcherStart();
   void stopVaultWatcher();
   resetVaultFileCache();
   if (process.platform !== 'darwin') {
@@ -278,6 +301,6 @@ app.on('window-all-closed', () => {
 app.on('activate', () => {
   if (mainWindow === null) {
     createWindow();
-    void startVaultWatcher(vaultPath, () => mainWindow);
+    scheduleVaultWatcherStart(vaultPath);
   }
 });

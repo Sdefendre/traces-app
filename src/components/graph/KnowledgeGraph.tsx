@@ -5,17 +5,19 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import { EffectComposer, Bloom } from '@react-three/postprocessing';
 import { GraphScene } from './GraphScene';
-import { ClusterScene } from './ClusterScene';
-import { TerrainScene } from './TerrainScene';
-import { ParticleScene } from './ParticleScene';
-
 import { BackgroundField } from './BackgroundField';
 import { GraphEmptyState } from './GraphEmptyState';
 import { usePrefersReducedMotion } from './usePrefersReducedMotion';
 import { useGraphStore } from '@/stores/graph-store';
 import { useVaultStore } from '@/stores/vault-store';
 import * as THREE from 'three';
+import { preloadable, usePreload } from '@/lib/preloadable';
 import type { GraphControls, GraphControlsRef } from './graph-controls';
+
+const ClusterScene = preloadable(() => import('./ClusterScene').then((m) => m.ClusterScene));
+const TerrainScene = preloadable(() => import('./TerrainScene').then((m) => m.TerrainScene));
+const ParticleScene = preloadable(() => import('./ParticleScene').then((m) => m.ParticleScene));
+const OTHER_VIEWS = [ClusterScene, TerrainScene, ParticleScene];
 
 const _zoomDir = new THREE.Vector3();
 const _zoomTargetPos = new THREE.Vector3();
@@ -87,11 +89,14 @@ function CameraController({
 }
 
 export function KnowledgeGraph() {
+  usePreload(OTHER_VIEWS);
   const lowPowerMode = useGraphStore((state) => state.settings.lowPowerMode);
   const autoRotate = useGraphStore((state) => state.settings.autoRotate);
   const rotateSpeed = useGraphStore((state) => state.settings.rotateSpeed);
   const viewMode = useGraphStore((state) => state.viewMode);
   const hasNotes = useVaultStore((state) => state.graphData.nodes.length > 0);
+  const hasFiles = useVaultStore((state) => state.files.length > 0);
+  const graphLoading = useVaultStore((state) => state.graphLoading);
   const prefersReducedMotion = usePrefersReducedMotion();
   const controlsRef = useRef<GraphControls>(null);
   const zoomAnimatingRef = useRef(false);
@@ -160,7 +165,7 @@ export function KnowledgeGraph() {
         )}
       </Canvas>
 
-      {!hasNotes && <GraphEmptyState />}
+      {!hasNotes && !hasFiles && !graphLoading && <GraphEmptyState />}
     </div>
   );
 }

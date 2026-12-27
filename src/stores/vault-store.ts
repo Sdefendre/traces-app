@@ -13,6 +13,7 @@ interface VaultState {
   graphData: GraphData;
   activeFile: string | null;
   loading: boolean;
+  graphLoading: boolean;
   vaultName: string;
 
   loadVault: () => Promise<void>;
@@ -22,34 +23,49 @@ interface VaultState {
   openFolder: () => Promise<void>;
 }
 
+let vaultLoadSeq = 0;
+
 export const useVaultStore = create<VaultState>((set, get) => ({
   files: [],
   folders: [],
   graphData: { nodes: [], edges: [] },
   activeFile: null,
   loading: true,
+  graphLoading: true,
   vaultName: 'Traces Vault',
 
   loadVault: async () => {
-    set({ loading: true });
+    const seq = ++vaultLoadSeq;
+    set({ loading: true, graphLoading: true });
+    // Kick off graph indexing immediately, but unblock the workspace as soon as
+    // the fast directory listing returns instead of stalling behind full parsing.
+    const graphPromise = electronAPI.getGraphData();
     try {
-      const [files, folders, graphData, vaultPath] = await Promise.all([
-        electronAPI.listFiles(),
-        electronAPI.listFolders(),
-        electronAPI.getGraphData(), // watcher also pushes vault:graphUpdate after bootstrap
+      const [entries, vaultPath] = await Promise.all([
+        electronAPI.listEntries(),
         electronAPI.getVaultPath(),
       ]);
+      if (seq !== vaultLoadSeq) return;
       const vaultName = vaultPath ? folderName(vaultPath) : 'Traces Vault';
       set({
-        files: files.map(normalizeRelativePath),
-        folders: folders.map(normalizeRelativePath),
-        graphData,
+        files: entries.files.map(normalizeRelativePath),
+        folders: entries.folders.map(normalizeRelativePath),
         vaultName,
         loading: false,
       });
     } catch (err) {
       console.error('Failed to load vault:', err);
-      set({ loading: false });
+      if (seq === vaultLoadSeq) set({ loading: false });
+    }
+
+    try {
+      const graphData = await graphPromise;
+      if (seq === vaultLoadSeq) {
+        set({ graphData, graphLoading: false });
+      }
+    } catch (err) {
+      console.error('Failed to load graph data:', err);
+      if (seq === vaultLoadSeq) set({ graphLoading: false });
     }
   },
 
@@ -60,17 +76,14 @@ export const useVaultStore = create<VaultState>((set, get) => ({
     }
   },
 
-  setGraphData: (data) => set({ graphData: data }),
+  setGraphData: (data) => set({ graphData: data, graphLoading: false }),
 
   refreshFiles: async () => {
     try {
-      const [files, folders] = await Promise.all([
-        electronAPI.listFiles(),
-        electronAPI.listFolders(),
-      ]);
+      const entries = await electronAPI.listEntries();
       set({
-        files: files.map((f) => normalizeRelativePath(f)),
-        folders: folders.map((f) => normalizeRelativePath(f)),
+        files: entries.files.map((f) => normalizeRelativePath(f)),
+        folders: entries.folders.map((f) => normalizeRelativePath(f)),
       });
     } catch (err) {
       console.error('Failed to refresh files:', err);
@@ -89,7 +102,11 @@ export const useVaultStore = create<VaultState>((set, get) => ({
       useEditorStore.getState().clearTabs();
       useGraphStore.setState({ selectedNode: null, hoveredNode: null, cameraTarget: null });
       useUIStore.getState().setSidebarSearch('');
-      set({ vaultName: folderName(selectedPath), activeFile: null });
+      set({
+        vaultName: folderName(selectedPath),
+        activeFile: null,
+        graphData: { nodes: [], edges: [] },
+      });
       await get().loadVault();
       const { lastNotePath } = useSettingsStore.getState().settings;
       if (lastNotePath && !get().files.includes(normalizeRelativePath(lastNotePath))) {

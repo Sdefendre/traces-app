@@ -42,6 +42,7 @@ export interface ElectronAPI {
   getVaultPath: () => Promise<string>;
   listFiles: () => Promise<string[]>;
   listFolders: () => Promise<string[]>;
+  listEntries?: () => Promise<{ files: string[]; folders: string[] }>;
   readFile: (filePath: string) => Promise<string>;
   writeFile: (filePath: string, content: string) => Promise<void>;
   createFile: (filePath: string, content?: string) => Promise<void>;
@@ -93,6 +94,19 @@ export const electronAPI = {
     const api = getAPI();
     if (!api || typeof api.listFolders !== 'function') return [];
     return api.listFolders();
+  },
+
+  async listEntries(): Promise<{ files: string[]; folders: string[] }> {
+    const api = getAPI();
+    if (!api) return { files: [], folders: [] };
+    if (typeof api.listEntries === 'function') {
+      return api.listEntries();
+    }
+    const [files, folders] = await Promise.all([
+      api.listFiles(),
+      typeof api.listFolders === 'function' ? api.listFolders() : Promise.resolve([]),
+    ]);
+    return { files, folders };
   },
 
   async readFile(filePath: string): Promise<string> {
