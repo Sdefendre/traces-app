@@ -31,7 +31,7 @@ export function MarkdownEditor({ tabId, content }: MarkdownEditorProps) {
   const opChainRef = useRef<Promise<void>>(Promise.resolve());
   const applyingExternalRef = useRef(false);
   // Heading the file name was last in step with. Only a heading the user changes renames the file.
-  const syncedTitleRef = useRef<{ value: string | null }>({ value: null });
+  const syncedTitleRef = useRef<{ value: string | null; path: string }>({ value: null, path: '' });
   const { setTabContent } = useEditorStore();
   const { files } = useVaultStore();
   const { settings: appSettings } = useSettingsStore();
@@ -88,7 +88,10 @@ export function MarkdownEditor({ tabId, content }: MarkdownEditorProps) {
 
     // One object per open note, so a rename that finishes after a tab switch
     // still compares against its own heading.
-    const syncedTitle = { value: extractTitle(content) };
+    const initialPath = normalizeRelativePath(
+      useEditorStore.getState().tabs.find((t) => t.id === tabId)?.path ?? ''
+    );
+    const syncedTitle = { value: extractTitle(content), path: initialPath };
     syncedTitleRef.current = syncedTitle;
 
     const renameFromTitle = () =>
@@ -109,14 +112,22 @@ export function MarkdownEditor({ tabId, content }: MarkdownEditorProps) {
         if (!tab) return;
 
         const title = extractTitle(tab.content);
+        const normalizedPath = normalizeRelativePath(tab.path);
+        if (syncedTitle.path && normalizedPath !== syncedTitle.path) {
+          // Renamed outside the heading (e.g. in the sidebar) after the heading edit:
+          // keep the chosen name instead of renaming the file back.
+          syncedTitle.value = title;
+          syncedTitle.path = normalizedPath;
+          return;
+        }
         if (!title || title === syncedTitle.value) return;
         const sanitized = sanitizeNoteName(title);
         if (!sanitized) return;
 
-        const normalizedPath = normalizeRelativePath(tab.path);
         const currentName = basenameWithoutExt(normalizedPath);
         if (sanitized === currentName) {
           syncedTitle.value = title;
+          syncedTitle.path = normalizedPath;
           return;
         }
 
@@ -133,6 +144,7 @@ export function MarkdownEditor({ tabId, content }: MarkdownEditorProps) {
         try {
           await electronAPI.renameFile(normalizedPath, newPath);
           syncedTitle.value = title;
+          syncedTitle.path = newPath;
           useEditorStore.getState().renameTab(normalizedPath, newPath);
           if (useEditorStore.getState().activeTabId === tabId) {
             useVaultStore.getState().setActiveFile(newPath);
@@ -160,6 +172,13 @@ export function MarkdownEditor({ tabId, content }: MarkdownEditorProps) {
         EditorView.updateListener.of((update) => {
           if (update.docChanged) {
             if (applyingExternalRef.current) return;
+            // A sidebar rename before this edit changes the path the heading should work from.
+            const currentPath = normalizeRelativePath(
+              useEditorStore.getState().tabs.find((t) => t.id === tabId)?.path ?? ''
+            );
+            if (currentPath && currentPath !== syncedTitle.path) {
+              syncedTitle.path = currentPath;
+            }
             const newContent = update.state.doc.toString();
             setTabContent(tabId, newContent);
 

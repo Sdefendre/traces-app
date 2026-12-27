@@ -141,12 +141,15 @@ export function buildGraph(
 
   /** Match the editor: a note may be named "A#B", otherwise #... points at a heading. */
   function resolveLink(rawTarget: string): string | null {
-    return resolveTarget(rawTarget) ?? resolveTarget(stripLinkFragment(rawTarget));
+    const full = resolveTarget(rawTarget);
+    // Several notes share the full name: the link is ambiguous, not a note "A".
+    if (full.id || full.ambiguous) return full.id;
+    return resolveTarget(stripLinkFragment(rawTarget)).id;
   }
 
-  function resolveTarget(target: string): string | null {
+  function resolveTarget(target: string): { id: string | null; ambiguous: boolean } {
     const { path: asPath, withExt, preferExact } = parseNoteTarget(target);
-    if (!asPath) return null;
+    if (!asPath) return { id: null, ambiguous: false };
     // Only explicit paths can prefer a root file over other notes of the same name.
     if (preferExact) {
       const exact =
@@ -155,15 +158,15 @@ export function buildGraph(
         lowerPathToId.get(asPath.toLowerCase()) ??
         lowerPathToId.get(withExt.toLowerCase()) ??
         null;
-      if (exact || asPath.includes('/')) return exact;
+      if (exact || asPath.includes('/')) return { id: exact, ambiguous: false };
     }
 
     const matches = pathsByName.get(basenameWithoutExt(asPath).toLowerCase()) ?? [];
     // Two notes can share a name. Don't guess which one the link means.
     if (matches.length === 1) {
-      return pathToId.get(matches[0]) ?? null;
+      return { id: pathToId.get(matches[0]) ?? null, ambiguous: false };
     }
-    return null;
+    return { id: null, ambiguous: matches.length > 1 };
   }
 
   // Re-resolve targets when the path set changes, including basename collisions.

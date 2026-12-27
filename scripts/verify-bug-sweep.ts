@@ -12,7 +12,7 @@ import { parseNote, parseVault } from '../main/ipc/vault-parser';
 import { createVoiceToolBatch, noteResponseDone, noteToolFinished, noteToolStarted } from '../src/hooks/voice-tool-batch';
 import { extractTitle } from '../src/lib/note-title';
 import { parseWikiLink } from '../src/lib/wiki-link';
-import { resolveWikiLink, sanitizeNoteTitle } from '../src/lib/wiki-links';
+import { resolveWikiLink, sanitizeNoteTitle, wikiLinkSearchName } from '../src/lib/wiki-links';
 import { toRequestMessages } from '../src/stores/chat-store';
 
 function verifyAgents() {
@@ -49,6 +49,8 @@ async function verifyLinks() {
   assert.equal(resolveWikiLink(files, 'C#'), 'C#.md');
   assert.equal(resolveWikiLink(files, 'A#B'), 'A#B.md', 'an exact name wins over a heading');
   assert.equal(sanitizeNoteTitle('Missing#Heading'), 'Missing');
+  assert.equal(wikiLinkSearchName('A#B'), 'A#B', 'ambiguous searches keep a # that is part of the name');
+  assert.equal(wikiLinkSearchName('Note#Heading'), 'Note#Heading');
   assert.deepEqual(parseWikiLink('Note\\|label'), { target: 'Note', display: 'label' });
 
   const source = '[[Note#Heading]] [[C#]] [[A#B]]';
@@ -57,6 +59,18 @@ async function verifyLinks() {
     graph.edges.filter((e) => e.type === 'wiki-link').map((e) => e.target),
     ['Note.md', 'C#.md', 'A#B.md'],
     'the graph links the same notes as the editor',
+  );
+
+  const ambiguous = ['a/A#B.md', 'b/A#B.md', 'A.md', 'Src.md'];
+  const ambGraph = await parseVault(
+    'unused',
+    ambiguous,
+    new Map(ambiguous.map((f) => [f, f === 'Src.md' ? '[[A#B]]' : ''])),
+  );
+  assert.deepEqual(
+    ambGraph.edges.filter((e) => e.type === 'wiki-link').map((e) => e.target),
+    [],
+    'an ambiguous A#B link must not fall back to A',
   );
 
   const targets = (text: string) => parseNote(text).targets;

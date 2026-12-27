@@ -6,7 +6,7 @@ import { useVaultStore } from '@/stores/vault-store';
 import { useUIStore } from '@/stores/ui-store';
 import { electronAPI } from '@/lib/electron-api';
 import { buildNewNotePath, noteTitleFromName, sanitizeNoteName } from '@/lib/paths';
-import { resolveWikiLinkTarget, sanitizeNoteTitle, wikiLinkNoteName } from '@/lib/wiki-links';
+import { resolveWikiLinkTarget, sanitizeNoteTitle, wikiLinkSearchName } from '@/lib/wiki-links';
 import { computeNoteStats } from '@/lib/note-stats';
 import { SEARCH_NOTES_EVENT } from '@/lib/webmcp';
 import { preloadable, usePreload } from '@/lib/preloadable';
@@ -103,7 +103,7 @@ export function EditorPanel() {
           // instead of guessing (or silently creating a third copy).
           window.dispatchEvent(
             new CustomEvent(SEARCH_NOTES_EVENT, {
-              detail: { query: wikiLinkNoteName(String(target)) },
+              detail: { query: wikiLinkSearchName(String(target)) },
             })
           );
           return;

@@ -33,9 +33,14 @@ export function resolveWikiLink(files: string[], rawTarget: string): string | nu
   return path ?? candidates[0] ?? null;
 }
 
+/** The target note name without the ./ lookup hint, keeping a # that is part of the name. */
+export function wikiLinkSearchName(rawTarget: string): string {
+  return parseNoteTarget(parseWikiLink(rawTarget).target).path;
+}
+
 /** Use the note name without the ./ lookup hint or #heading for Files search and creation. */
 export function wikiLinkNoteName(rawTarget: string): string {
-  return parseNoteTarget(stripLinkFragment(parseWikiLink(rawTarget).target)).path;
+  return stripLinkFragment(wikiLinkSearchName(rawTarget));
 }
 
 /** Strip characters that are illegal in file names before creating a note from a link. */
