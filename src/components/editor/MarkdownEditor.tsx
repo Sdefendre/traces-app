@@ -14,7 +14,7 @@ import { useEditorStore } from '@/stores/editor-store';
 import { useVaultStore } from '@/stores/vault-store';
 import { useSettingsStore } from '@/stores/settings-store';
 import { electronAPI } from '@/lib/electron-api';
-import { extractTitle } from '@/lib/note-title';
+import { pendingTitle } from '@/lib/note-title';
 import { basenameWithoutExt, dirnameRelative, normalizeRelativePath, sanitizeNoteName } from '@/lib/paths';
 import { clearPendingRename, markPendingRename } from '@/lib/pending-renames';
 
@@ -30,8 +30,6 @@ export function MarkdownEditor({ tabId, content }: MarkdownEditorProps) {
   const renameTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const opChainRef = useRef<Promise<void>>(Promise.resolve());
   const applyingExternalRef = useRef(false);
-  // Heading the file name was last in step with. Only a heading the user changes renames the file.
-  const syncedTitleRef = useRef<{ value: string | null; path: string }>({ value: null, path: '' });
   const { setTabContent } = useEditorStore();
   const { files } = useVaultStore();
   const { settings: appSettings } = useSettingsStore();
@@ -86,14 +84,6 @@ export function MarkdownEditor({ tabId, content }: MarkdownEditorProps) {
       });
     };
 
-    // One object per open note, so a rename that finishes after a tab switch
-    // still compares against its own heading.
-    const initialPath = normalizeRelativePath(
-      useEditorStore.getState().tabs.find((t) => t.id === tabId)?.path ?? ''
-    );
-    const syncedTitle = { value: extractTitle(content), path: initialPath };
-    syncedTitleRef.current = syncedTitle;
-
     const renameFromTitle = () =>
       enqueueOp(async () => {
         // Flush any pending/dirty save to oldPath first.
@@ -111,23 +101,15 @@ export function MarkdownEditor({ tabId, content }: MarkdownEditorProps) {
         const tab = useEditorStore.getState().tabs.find((t) => t.id === tabId);
         if (!tab) return;
 
-        const title = extractTitle(tab.content);
-        const normalizedPath = normalizeRelativePath(tab.path);
-        if (syncedTitle.path && normalizedPath !== syncedTitle.path) {
-          // Renamed outside the heading (e.g. in the sidebar) after the heading edit:
-          // keep the chosen name instead of renaming the file back.
-          syncedTitle.value = title;
-          syncedTitle.path = normalizedPath;
-          return;
-        }
-        if (!title || title === syncedTitle.value) return;
+        const title = pendingTitle(tab);
+        if (!title) return;
         const sanitized = sanitizeNoteName(title);
         if (!sanitized) return;
 
+        const normalizedPath = normalizeRelativePath(tab.path);
         const currentName = basenameWithoutExt(normalizedPath);
         if (sanitized === currentName) {
-          syncedTitle.value = title;
-          syncedTitle.path = normalizedPath;
+          useEditorStore.getState().renameTab(normalizedPath, normalizedPath, title);
           return;
         }
 
@@ -143,9 +125,7 @@ export function MarkdownEditor({ tabId, content }: MarkdownEditorProps) {
         markPendingRename(normalizedPath);
         try {
           await electronAPI.renameFile(normalizedPath, newPath);
-          syncedTitle.value = title;
-          syncedTitle.path = newPath;
-          useEditorStore.getState().renameTab(normalizedPath, newPath);
+          useEditorStore.getState().renameTab(normalizedPath, newPath, title);
           if (useEditorStore.getState().activeTabId === tabId) {
             useVaultStore.getState().setActiveFile(newPath);
           }
@@ -172,13 +152,6 @@ export function MarkdownEditor({ tabId, content }: MarkdownEditorProps) {
         EditorView.updateListener.of((update) => {
           if (update.docChanged) {
             if (applyingExternalRef.current) return;
-            // A sidebar rename before this edit changes the path the heading should work from.
-            const currentPath = normalizeRelativePath(
-              useEditorStore.getState().tabs.find((t) => t.id === tabId)?.path ?? ''
-            );
-            if (currentPath && currentPath !== syncedTitle.path) {
-              syncedTitle.path = currentPath;
-            }
             const newContent = update.state.doc.toString();
             setTabContent(tabId, newContent);
 
@@ -244,7 +217,6 @@ export function MarkdownEditor({ tabId, content }: MarkdownEditorProps) {
         changes: { from: 0, to: current.length, insert: content },
       });
       applyingExternalRef.current = false;
-      syncedTitleRef.current.value = extractTitle(content);
     }
   }, [content]);
 

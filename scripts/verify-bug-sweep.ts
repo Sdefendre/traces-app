@@ -10,10 +10,12 @@ import { getCategoryColor } from '../shared/vault-categories';
 import { listFiles, listFolders, setVaultRoot } from '../main/ipc/file-system';
 import { parseNote, parseVault } from '../main/ipc/vault-parser';
 import { createVoiceToolBatch, noteResponseDone, noteToolFinished, noteToolStarted } from '../src/hooks/voice-tool-batch';
-import { extractTitle } from '../src/lib/note-title';
+import { extractTitle, pendingTitle } from '../src/lib/note-title';
 import { parseWikiLink } from '../src/lib/wiki-link';
-import { resolveWikiLink, sanitizeNoteTitle, wikiLinkSearchName } from '../src/lib/wiki-links';
+import { matchNotePaths } from '../src/lib/webmcp-notes';
+import { resolveWikiLink, resolveWikiLinkTarget, sanitizeNoteTitle, wikiLinkSearchName } from '../src/lib/wiki-links';
 import { toRequestMessages } from '../src/stores/chat-store';
+import { createEditorStore } from '../src/stores/create-editor-store';
 
 function verifyAgents() {
   const args = buildChatArgs({ id: 'codex', prompt: 'hello', vaultRoot: '/tmp/vault' });
@@ -42,6 +44,45 @@ function verifyNames() {
   assert.match(getCategoryColor('constructor'), /^#[0-9a-f]{6}$/);
 }
 
+async function verifyHeadingRenames() {
+  let disk = '# Monday';
+  const store = createEditorStore({
+    readFile: async () => disk,
+    writeFile: async (_, content) => { disk = content; },
+  });
+  const { openFile, setTabContent, getActiveTab, saveTab, reloadTab, renameTab } = store.getState();
+  await openFile('Journal.md');
+  const id = getActiveTab()!.id;
+  const pending = () => pendingTitle(getActiveTab()!);
+  setTabContent(id, '# Monday\nBody');
+  assert.equal(pending(), null, 'body edits preserve a custom filename');
+
+  setTabContent(id, '# Tuesday');
+  await saveTab(id);
+  await reloadTab('Journal.md');
+  const firstTitle = pending();
+  assert.equal(firstTitle, 'Tuesday', 'an autosave notification must not consume the heading edit');
+  await openFile('Other.md');
+  await openFile('Journal.md');
+  setTabContent(id, '# Wednesday');
+  renameTab('Journal.md', 'Tuesday.md', firstTitle);
+  assert.equal(getActiveTab()!.path, 'Tuesday.md');
+  assert.equal(pending(), 'Wednesday', 'finishing the first rename must leave the next edit pending');
+  renameTab('Tuesday.md', 'Wednesday.md', 'Wednesday');
+  assert.equal(pending(), null);
+
+  setTabContent(id, '# Thursday');
+  renameTab('Wednesday.md', 'Custom.md');
+  setTabContent(id, '# Thursday\nBody');
+  assert.equal(pending(), null, 'a later sidebar rename wins even after a body edit');
+  setTabContent(id, '# Friday');
+  assert.equal(pending(), 'Friday', 'a new heading edit can rename the file again');
+  await saveTab(id);
+  disk = '# External edit';
+  await reloadTab('Custom.md');
+  assert.equal(pending(), null, 'an external edit must not trigger a rename');
+}
+
 async function verifyLinks() {
   const files = ['Note.md', 'C#.md', 'A#B.md', 'A.md', 'Source.md'];
   assert.equal(resolveWikiLink(files, 'Note#Heading'), 'Note.md');
@@ -49,8 +90,13 @@ async function verifyLinks() {
   assert.equal(resolveWikiLink(files, 'C#'), 'C#.md');
   assert.equal(resolveWikiLink(files, 'A#B'), 'A#B.md', 'an exact name wins over a heading');
   assert.equal(sanitizeNoteTitle('Missing#Heading'), 'Missing');
-  assert.equal(wikiLinkSearchName('A#B'), 'A#B', 'ambiguous searches keep a # that is part of the name');
-  assert.equal(wikiLinkSearchName('Note#Heading'), 'Note#Heading');
+  const duplicates = ['left/Note.md', 'right/Note.md', 'left/A#B.md', 'right/A#B.md', 'A.md'];
+  for (const [target, expected] of [['Note#Heading|label', 'Note'], ['./Note.md#Heading', 'Note'], ['A#B', 'A#B']]) {
+    const resolution = resolveWikiLinkTarget(duplicates, target);
+    const query = wikiLinkSearchName(resolution);
+    assert.equal(query, expected);
+    assert.deepEqual(matchNotePaths(duplicates, query).map((file) => file.path), resolution.candidates);
+  }
   assert.deepEqual(parseWikiLink('Note\\|label'), { target: 'Note', display: 'label' });
 
   const source = '[[Note#Heading]] [[C#]] [[A#B]]';
@@ -149,6 +195,7 @@ async function verifyPreview() {
 async function main() {
   verifyAgents();
   verifyNames();
+  await verifyHeadingRenames();
   await verifyLinks();
   await verifyListing();
   verifyChat();

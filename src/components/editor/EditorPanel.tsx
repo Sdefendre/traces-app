@@ -103,7 +103,7 @@ export function EditorPanel() {
           // instead of guessing (or silently creating a third copy).
           window.dispatchEvent(
             new CustomEvent(SEARCH_NOTES_EVENT, {
-              detail: { query: wikiLinkSearchName(String(target)) },
+              detail: { query: wikiLinkSearchName(resolution) },
             })
           );
           return;

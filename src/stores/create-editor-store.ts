@@ -2,6 +2,7 @@
 import { create } from 'zustand';
 import { planTabClose } from '../../shared/tab-close-policy';
 import type { CloseTabOptions, EditorTab } from '../types';
+import { extractTitle } from '../lib/note-title';
 import { basenameWithoutExt, normalizeRelativePath } from '../lib/paths';
 
 export interface EditorStoreDeps {
@@ -23,7 +24,7 @@ interface EditorState {
   /** Returns false when any dirty note could not be written. */
   saveAllDirty: () => Promise<boolean>;
   getActiveTab: () => EditorTab | null;
-  renameTab: (oldPath: string, newPath: string) => void;
+  renameTab: (oldPath: string, newPath: string, appliedTitle?: string) => void;
   reloadTab: (path: string) => Promise<void>;
 }
 
@@ -104,6 +105,7 @@ export function createEditorStore(deps: EditorStoreDeps) {
           path: normalizedPath,
           name: nameFromPath(normalizedPath),
           content,
+          syncedTitle: extractTitle(content),
           isDirty: false,
           saveError: null,
         };
@@ -225,7 +227,7 @@ export function createEditorStore(deps: EditorStoreDeps) {
       return tabs.find((t) => t.id === activeTabId) || null;
     },
 
-    renameTab: (oldPath, newPath) => {
+    renameTab: (oldPath, newPath, appliedTitle) => {
       const normalizedOld = normalizeRelativePath(oldPath);
       const normalizedNew = normalizeRelativePath(newPath);
       // Keep tab.id immutable across renames so CodeMirror does not remount
@@ -233,7 +235,15 @@ export function createEditorStore(deps: EditorStoreDeps) {
       set((state) => ({
         tabs: state.tabs.map((t) =>
           t.path === normalizedOld
-            ? { ...t, path: normalizedNew, name: nameFromPath(normalizedNew), saveError: null }
+            ? {
+                ...t,
+                path: normalizedNew,
+                name: nameFromPath(normalizedNew),
+                // A heading rename acknowledges only the edit that started it.
+                // A sidebar rename supersedes the current heading.
+                syncedTitle: appliedTitle ?? extractTitle(t.content),
+                saveError: null,
+              }
             : t
         ),
       }));
@@ -247,6 +257,8 @@ export function createEditorStore(deps: EditorStoreDeps) {
       const baseline = existing.content;
       try {
         const content = await deps.readFile(normalizedPath);
+        // The watcher also reports our own autosaves, before the rename timer runs.
+        if (content === baseline) return;
         const current = get().tabs.find((t) => t.id === targetId);
         // The user typed or renamed the note while the disk read was in flight. Keep their state.
         if (!current || current.path !== normalizedPath || current.isDirty || current.content !== baseline) {
@@ -254,7 +266,9 @@ export function createEditorStore(deps: EditorStoreDeps) {
         }
         set((state) => ({
           tabs: state.tabs.map((t) =>
-            t.id === targetId ? { ...t, content, isDirty: false, saveError: null } : t
+            t.id === targetId
+              ? { ...t, content, syncedTitle: extractTitle(content), isDirty: false, saveError: null }
+              : t
           ),
         }));
       } catch {
