@@ -124,6 +124,18 @@ assert.equal(sanitizeNoteTitle('Missing Note'), 'Missing Note');
 assert.equal(sanitizeNoteTitle('Bad:/name?|alias text'), 'Badname');
 assert.equal(sanitizeNoteTitle('***'), '', 'a title made only of illegal characters is rejected');
 
+// macOS apps save accented names decomposed (NFD); links and searches are typed composed (NFC).
+const decomposed = ['Memory/Café.md'.normalize('NFD'), 'Résumé.md'.normalize('NFD')];
+const composed = decomposed.map((file) => file.normalize('NFC'));
+assert.notDeepEqual(decomposed, composed);
+for (const [files, form] of [[decomposed, 'NFC'], [composed, 'NFD']] as const) {
+  assert.equal(resolveWikiLinkPath(files, 'café'.normalize(form)), files[0]);
+  assert.equal(resolveWikiLinkPath(files, 'Memory/Café'.normalize(form)), files[0]);
+  assert.equal(resolveWikiLinkPath(files, './Résumé.md'.normalize(form)), files[1]);
+  assert.deepEqual(matchNotePaths(files, 'CAFÉ'.normalize(form)).map((file) => file.path), [files[0]]);
+}
+assert.equal(resolveWikiLinkPath(decomposed, 'Cafe'), null, 'an accent still tells two names apart');
+
 const previewSource = readFileSync(
   path.join(root, 'src/components/editor/MarkdownPreview.tsx'),
   'utf8'
@@ -187,6 +199,20 @@ async function verifyRootDuplicates() {
     [['Root.md', 'Index.md'], ['Explicit.md', 'Index.md'], ['Nested.md', 'Projects/Index.md']],
     'only explicit references may choose among duplicate names',
   );
+}
+
+async function verifyAccentedGraph() {
+  for (const file of [...decomposed, ...composed]) {
+    const name = file.replace(/\.md$/, '');
+    for (const target of [name.normalize('NFC'), name.normalize('NFD')]) {
+      const notes = new Map([[file, ''], ['Source.md', `[[${target}]]`]]);
+      const graph = await parseVault('unused', [...notes.keys()], notes);
+      assert.deepEqual(
+        graph.edges.filter((edge) => edge.type === 'wiki-link').map((edge) => edge.target),
+        [file],
+      );
+    }
+  }
 }
 
 const nestedOnly = ['Projects/Index.md', 'Alpha.md'];
@@ -267,6 +293,7 @@ async function verifyOpenNote() {
 }
 
 verifyRootDuplicates()
+  .then(verifyAccentedGraph)
   .then(verifyOpenNote)
   .then(verifyPrefixedLinks)
   .then(() => console.log('wiki-link verification passed'));

@@ -1,4 +1,4 @@
-import { basenameWithoutExt, normalizeRelativePath, parseNoteTarget } from './paths';
+import { basenameWithoutExt, normalizeRelativePath, noteNameKey, parseNoteTarget } from './paths';
 
 export interface NotePathMatch {
   path: string;
@@ -15,12 +15,12 @@ export interface ResolvedNotePath {
  * Returns paths and names only. Never reads note bodies.
  */
 export function matchNotePaths(files: string[], query: string): NotePathMatch[] {
-  const needle = query.trim().toLowerCase();
+  const needle = noteNameKey(query.trim());
   if (!needle) return [];
 
   return files
     .map((filePath) => normalizeRelativePath(filePath))
-    .filter((filePath) => filePath.toLowerCase().includes(needle))
+    .filter((filePath) => noteNameKey(filePath).includes(needle))
     .map((filePath) => ({
       path: filePath,
       name: basenameWithoutExt(filePath),
@@ -40,21 +40,21 @@ export function resolveNotePath(files: string[], requested: string): ResolvedNot
   // A bare name must consider every folder, even if one match is at the root.
   // Use ./Index or Index.md to choose the root note explicitly.
   if (preferExact) {
-    const lowerRequested = normalized.toLowerCase();
-    const lowerWithExt = withExt.toLowerCase();
+    const requestedKey = noteNameKey(normalized);
+    const withExtKey = noteNameKey(withExt);
     const exact =
       normalizedFiles.find((filePath) => filePath === normalized || filePath === withExt) ??
       normalizedFiles.find((filePath) => {
-        const lower = filePath.toLowerCase();
-        return lower === lowerRequested || lower === lowerWithExt;
+        const key = noteNameKey(filePath);
+        return key === requestedKey || key === withExtKey;
       });
     if (exact) return { path: exact, candidates: [exact] };
     if (normalized.includes('/')) return { path: null, candidates: [] };
   }
 
-  const requestedName = basenameWithoutExt(normalized).toLowerCase();
+  const requestedName = noteNameKey(basenameWithoutExt(normalized));
   const byName = normalizedFiles.filter(
-    (filePath) => basenameWithoutExt(filePath).toLowerCase() === requestedName
+    (filePath) => noteNameKey(basenameWithoutExt(filePath)) === requestedName
   );
   if (byName.length === 1) return { path: byName[0], candidates: byName };
   return { path: null, candidates: byName };

@@ -15,7 +15,7 @@ import { useVaultStore } from '@/stores/vault-store';
 import { useSettingsStore } from '@/stores/settings-store';
 import { electronAPI } from '@/lib/electron-api';
 import { pendingTitle } from '@/lib/note-title';
-import { basenameWithoutExt, dirnameRelative, normalizeRelativePath, sanitizeNoteName } from '@/lib/paths';
+import { basenameWithoutExt, dirnameRelative, normalizeRelativePath, noteNameKey, sanitizeNoteName } from '@/lib/paths';
 import { clearPendingRename, markPendingRename } from '@/lib/pending-renames';
 
 interface MarkdownEditorProps {
@@ -44,13 +44,13 @@ export function MarkdownEditor({ tabId, content }: MarkdownEditorProps) {
       const before = context.matchBefore(/\[\[[^\]]*$/);
       if (!before) return null;
 
-      const query = before.text.slice(2).toLowerCase();
+      const query = noteNameKey(before.text.slice(2));
       const options = filesRef.current
         .map((f) => {
           const name = basenameWithoutExt(f);
           return { label: name, apply: `${name}]]`, type: 'text' };
         })
-        .filter((o) => o.label.toLowerCase().includes(query));
+        .filter((o) => noteNameKey(o.label).includes(query));
 
       return {
         from: before.from + 2,

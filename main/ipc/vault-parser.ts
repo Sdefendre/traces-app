@@ -2,7 +2,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import { getCategoryForPath } from '../../shared/vault-categories';
 import { realpathInsideRoot } from '../../shared/vault-guard';
-import { basenameWithoutExt, normalizeRelativePath, parseNoteTarget, stripLinkFragment } from '../../shared/paths';
+import { basenameWithoutExt, normalizeRelativePath, noteNameKey, parseNoteTarget, stripLinkFragment } from '../../shared/paths';
 
 export interface GraphNode {
   id: string;
@@ -109,7 +109,7 @@ export function buildGraph(
   // Note name → every file with that name. One entry means the link is clear.
   const pathsByName = new Map<string, string[]>();
   const pathToId = new Map<string, string>();
-  const lowerPathToId = new Map<string, string>();
+  const keyToId = new Map<string, string>();
   const fileSizeById = new Map<string, number>();
 
   // Build node list
@@ -123,12 +123,12 @@ export function buildGraph(
       path: normalized,
       fileSize: 0,
     });
-    const nameKey = basenameWithoutExt(normalized).toLowerCase();
+    const nameKey = noteNameKey(basenameWithoutExt(normalized));
     const named = pathsByName.get(nameKey) ?? [];
     named.push(normalized);
     pathsByName.set(nameKey, named);
     pathToId.set(normalized, id);
-    lowerPathToId.set(normalized.toLowerCase(), id);
+    keyToId.set(noteNameKey(normalized), id);
   }
 
   function addEdge(source: string, target: string, type: GraphEdge['type'], strength: number) {
@@ -155,13 +155,13 @@ export function buildGraph(
       const exact =
         pathToId.get(asPath) ??
         pathToId.get(withExt) ??
-        lowerPathToId.get(asPath.toLowerCase()) ??
-        lowerPathToId.get(withExt.toLowerCase()) ??
+        keyToId.get(noteNameKey(asPath)) ??
+        keyToId.get(noteNameKey(withExt)) ??
         null;
       if (exact || asPath.includes('/')) return { id: exact, ambiguous: false };
     }
 
-    const matches = pathsByName.get(basenameWithoutExt(asPath).toLowerCase()) ?? [];
+    const matches = pathsByName.get(noteNameKey(basenameWithoutExt(asPath))) ?? [];
     // Two notes can share a name. Don't guess which one the link means.
     if (matches.length === 1) {
       return { id: pathToId.get(matches[0]) ?? null, ambiguous: false };
