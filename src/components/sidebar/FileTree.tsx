@@ -12,6 +12,7 @@ import {
   buildNewNotePath,
   dirnameRelative,
   normalizeRelativePath,
+  noteNameKey,
   noteTitleFromName,
   sanitizeNoteName,
 } from '@/lib/paths';
@@ -95,14 +96,14 @@ export function FileTree() {
   const trimmedSearch = search.trim();
   const filteredFiles = useMemo(() => {
     if (!trimmedSearch) return files;
-    const q = trimmedSearch.toLowerCase();
-    return files.filter((f) => f.toLowerCase().includes(q));
+    const q = noteNameKey(trimmedSearch);
+    return files.filter((f) => noteNameKey(f).includes(q));
   }, [files, trimmedSearch]);
 
   const visibleEmptyFolders = useMemo(() => {
     if (!trimmedSearch) return folders;
-    const q = trimmedSearch.toLowerCase();
-    return folders.filter((f) => f.toLowerCase().includes(q));
+    const q = noteNameKey(trimmedSearch);
+    return folders.filter((f) => noteNameKey(f).includes(q));
   }, [folders, trimmedSearch]);
 
   const tree = useMemo(

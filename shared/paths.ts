@@ -4,6 +4,14 @@ export function normalizeRelativePath(filePath: string): string {
   return filePath.replace(/\\/g, '/').replace(/\/+/g, '/').replace(/^\/+/, '');
 }
 
+/**
+ * Key for comparing or searching note names. macOS apps save "é" as "e" plus an accent
+ * mark, while the keyboard types one character. Both spell the same name.
+ */
+export function noteNameKey(name: string): string {
+  return name.normalize('NFC').toLowerCase();
+}
+
 export function isMarkdownFile(filePath: string): boolean {
   return /\.md$/i.test(filePath);
 }
