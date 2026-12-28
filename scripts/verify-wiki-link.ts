@@ -10,10 +10,9 @@ import { parseVault } from '../main/ipc/vault-parser';
 import { parseWikiLink, applyWikiLinks } from '../src/lib/wiki-link';
 import { matchNotePaths, resolveNotePath } from '../src/lib/webmcp-notes';
 import {
+  newNoteForLink,
   resolveWikiLink as resolveWikiLinkPath,
   resolveWikiLinkTarget,
-  sanitizeNoteTitle,
-  wikiLinkNoteName,
 } from '../src/lib/wiki-links';
 
 function repoRoot(start: string): string {
@@ -120,9 +119,30 @@ assert.equal(
   'Explicit folder path with non-existent folder must not fall back to bare basename'
 );
 
-assert.equal(sanitizeNoteTitle('Missing Note'), 'Missing Note');
-assert.equal(sanitizeNoteTitle('Bad:/name?|alias text'), 'Badname');
-assert.equal(sanitizeNoteTitle('***'), '', 'a title made only of illegal characters is rejected');
+// Clicking a missing link creates a note. The link must then open that note, not stay
+// unresolved and fail with "already exists" on the next click.
+const created: [link: string, path: string, title: string][] = [
+  ['Missing Note', 'Daily/Missing Note.md', 'Missing Note'],
+  ['./Missing|label', 'Daily/Missing.md', 'Missing'],
+  ['What next?', 'Daily/What next.md', 'What next'],
+  ['Re: Meeting|the meeting', 'Daily/Re Meeting.md', 'Re Meeting'],
+  ['Projects/Plan', 'Projects/Plan.md', 'Plan'],
+  ['Projects/Plan.md#Goals', 'Projects/Plan.md', 'Plan'],
+  ['Bad:/name?|alias text', 'Bad/name.md', 'name'],
+  ['../../Outside', 'Daily/Outside.md', 'Outside'],
+];
+for (const [link, notePath, title] of created) {
+  assert.equal(resolveWikiLinkPath(['Daily/Today.md'], link), null);
+  assert.deepEqual(newNoteForLink(link, 'Daily/Today.md'), { path: notePath, title });
+  assert.equal(resolveWikiLinkPath(['Daily/Today.md', notePath], link), notePath, link);
+}
+assert.equal(newNoteForLink('***', null), null, 'a title made only of illegal characters is rejected');
+assert.equal(newNoteForLink('Projects/???', null), null);
+assert.equal(
+  resolveWikiLinkPath(['What next.md', 'What next?.md'], 'What next?'),
+  'What next?.md',
+  'a note with the literal name wins'
+);
 
 const previewSource = readFileSync(
   path.join(root, 'src/components/editor/MarkdownPreview.tsx'),
@@ -150,7 +170,7 @@ assert.match(
 );
 assert.match(
   editorSource,
-  /sanitizeNoteTitle/,
+  /newNoteForLink/,
   'Editor must sanitize the link target before creating a missing note'
 );
 
@@ -199,6 +219,32 @@ const prefixedCases = [
   { target: '\\Index', files: withRoot, expected: 'Index.md' },
 ];
 
+async function verifyCreatedLinksInGraph() {
+  // ./ and .md still choose the root note once the name has been cleaned up.
+  const sameName = ['What next.md', 'Daily/What next.md'];
+  for (const link of ['./What next?', '/What next?', 'What next?.md', './What next?#Goals']) {
+    assert.equal(resolveWikiLinkTarget(sameName, link).path, 'What next.md', link);
+    const notes = new Map([['Today.md', `[[${link}]]`], ...sameName.map((file): [string, string] => [file, ''])]);
+    const graph = await parseVault('unused', [...notes.keys()], notes);
+    assert.deepEqual(
+      graph.edges.filter((edge) => edge.type === 'wiki-link').map((edge) => edge.target),
+      ['What next.md'],
+      `the graph links ${link} to the root note`,
+    );
+  }
+  assert.deepEqual(resolveWikiLinkTarget(sameName, 'What next?'), { path: null, candidates: sameName });
+
+  for (const [link, notePath] of created) {
+    const notes = new Map([['Daily/Today.md', `[[${link}]]`], [notePath, '']]);
+    const graph = await parseVault('unused', [...notes.keys()], notes);
+    assert.deepEqual(
+      graph.edges.filter((edge) => edge.type === 'wiki-link').map((edge) => edge.target),
+      [notePath],
+      `the graph links ${link} to the note it created`,
+    );
+  }
+}
+
 async function verifyPrefixedLinks() {
   for (const { target, files, expected } of prefixedCases) {
     assert.deepEqual(resolveWikiLinkTarget(files, target), {
@@ -213,11 +259,7 @@ async function verifyPrefixedLinks() {
     );
   }
 
-  const query = wikiLinkNoteName('./Index|overview');
-  assert.equal(query, 'Index');
-  assert.deepEqual(matchNotePaths(ambiguous, query).map((file) => file.path), ambiguous);
-  assert.equal(wikiLinkNoteName('Verify Beta'), 'Verify Beta');
-  assert.equal(sanitizeNoteTitle('./Missing|label'), 'Missing');
+  assert.deepEqual(matchNotePaths(ambiguous, 'Index').map((file) => file.path), ambiguous);
   assert.deepEqual(resolveWikiLinkTarget(nestedOnly, './Other/Index'), { path: null, candidates: [] });
 }
 
@@ -269,4 +311,5 @@ async function verifyOpenNote() {
 verifyRootDuplicates()
   .then(verifyOpenNote)
   .then(verifyPrefixedLinks)
+  .then(verifyCreatedLinksInGraph)
   .then(() => console.log('wiki-link verification passed'));

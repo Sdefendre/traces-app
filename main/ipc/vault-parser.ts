@@ -2,7 +2,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import { getCategoryForPath } from '../../shared/vault-categories';
 import { realpathInsideRoot } from '../../shared/vault-guard';
-import { basenameWithoutExt, normalizeRelativePath, parseNoteTarget, stripLinkFragment } from '../../shared/paths';
+import { basenameWithoutExt, normalizeRelativePath, parseNoteTarget, sanitizeLinkTarget, stripLinkFragment } from '../../shared/paths';
 
 export interface GraphNode {
   id: string;
@@ -144,7 +144,9 @@ export function buildGraph(
     const full = resolveTarget(rawTarget);
     // Several notes share the full name: the link is ambiguous, not a note "A".
     if (full.id || full.ambiguous) return full.id;
-    return resolveTarget(stripLinkFragment(rawTarget)).id;
+    const named = resolveTarget(stripLinkFragment(rawTarget));
+    if (named.id || named.ambiguous) return named.id;
+    return resolveTarget(sanitizeLinkTarget(rawTarget)).id;
   }
 
   function resolveTarget(target: string): { id: string | null; ambiguous: boolean } {
