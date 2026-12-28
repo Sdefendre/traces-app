@@ -13,7 +13,7 @@ import { createVoiceToolBatch, noteResponseDone, noteToolFinished, noteToolStart
 import { extractTitle, pendingTitle } from '../src/lib/note-title';
 import { parseWikiLink } from '../src/lib/wiki-link';
 import { matchNotePaths } from '../src/lib/webmcp-notes';
-import { resolveWikiLink, resolveWikiLinkTarget, sanitizeNoteTitle, wikiLinkSearchName } from '../src/lib/wiki-links';
+import { resolveWikiLink, resolveWikiLinkTarget, newNoteForLink, wikiLinkSearchName } from '../src/lib/wiki-links';
 import { toRequestMessages } from '../src/stores/chat-store';
 import { createEditorStore } from '../src/stores/create-editor-store';
 
@@ -89,7 +89,7 @@ async function verifyLinks() {
   assert.equal(resolveWikiLink(files, 'Note#a/b|label'), 'Note.md');
   assert.equal(resolveWikiLink(files, 'C#'), 'C#.md');
   assert.equal(resolveWikiLink(files, 'A#B'), 'A#B.md', 'an exact name wins over a heading');
-  assert.equal(sanitizeNoteTitle('Missing#Heading'), 'Missing');
+  assert.equal(newNoteForLink('Missing#Heading', null)?.title, 'Missing');
   const duplicates = ['left/Note.md', 'right/Note.md', 'left/A#B.md', 'right/A#B.md', 'A.md'];
   for (const [target, expected] of [['Note#Heading|label', 'Note'], ['./Note.md#Heading', 'Note'], ['A#B', 'A#B']]) {
     const resolution = resolveWikiLinkTarget(duplicates, target);

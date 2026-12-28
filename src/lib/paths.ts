@@ -5,6 +5,7 @@ export {
   basenameWithoutExt,
   dirnameRelative,
   noteTitleFromName,
+  sanitizeLinkPath,
   sanitizeNoteName,
   stripLinkFragment,
   buildNewNotePath,

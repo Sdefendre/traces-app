@@ -52,6 +52,15 @@ export function stripLinkFragment(target: string): string {
 }
 
 /**
+ * The vault path a link names, without the characters a file name cannot hold.
+ * Empty when nothing usable is left of the note name.
+ */
+export function sanitizeLinkPath(target: string): string {
+  const parts = parseNoteTarget(stripLinkFragment(target)).path.split('/').map(sanitizeNoteName);
+  return parts[parts.length - 1] ? parts.filter(Boolean).join('/') : '';
+}
+
+/**
  * Put a new note next to the open file, or at the vault root.
  * Older code always wrote into Memory/, which created a Memory folder in every vault.
  */
