@@ -2,6 +2,7 @@ import {
   basenameWithoutExt,
   buildNewNotePath,
   sanitizeLinkPath,
+  sanitizeLinkTarget,
   stripLinkFragment,
 } from './paths';
 import { resolveNotePath } from './webmcp-notes';
@@ -28,7 +29,7 @@ export function resolveWikiLinkTarget(files: string[], rawTarget: string): WikiL
   const named = resolveNotePath(files, stripLinkFragment(target));
   if (named.candidates.length > 0) return named;
   // [[What next?]] is saved as "What next.md", so look for that name too.
-  return resolveNotePath(files, sanitizeLinkPath(target));
+  return resolveNotePath(files, sanitizeLinkTarget(target));
 }
 
 /**

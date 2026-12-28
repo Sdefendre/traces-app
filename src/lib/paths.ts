@@ -6,6 +6,7 @@ export {
   dirnameRelative,
   noteTitleFromName,
   sanitizeLinkPath,
+  sanitizeLinkTarget,
   sanitizeNoteName,
   stripLinkFragment,
   buildNewNotePath,

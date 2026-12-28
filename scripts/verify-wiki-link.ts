@@ -220,6 +220,20 @@ const prefixedCases = [
 ];
 
 async function verifyCreatedLinksInGraph() {
+  // ./ and .md still choose the root note once the name has been cleaned up.
+  const sameName = ['What next.md', 'Daily/What next.md'];
+  for (const link of ['./What next?', '/What next?', 'What next?.md', './What next?#Goals']) {
+    assert.equal(resolveWikiLinkTarget(sameName, link).path, 'What next.md', link);
+    const notes = new Map([['Today.md', `[[${link}]]`], ...sameName.map((file): [string, string] => [file, ''])]);
+    const graph = await parseVault('unused', [...notes.keys()], notes);
+    assert.deepEqual(
+      graph.edges.filter((edge) => edge.type === 'wiki-link').map((edge) => edge.target),
+      ['What next.md'],
+      `the graph links ${link} to the root note`,
+    );
+  }
+  assert.deepEqual(resolveWikiLinkTarget(sameName, 'What next?'), { path: null, candidates: sameName });
+
   for (const [link, notePath] of created) {
     const notes = new Map([['Daily/Today.md', `[[${link}]]`], [notePath, '']]);
     const graph = await parseVault('unused', [...notes.keys()], notes);

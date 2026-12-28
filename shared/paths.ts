@@ -60,6 +60,12 @@ export function sanitizeLinkPath(target: string): string {
   return parts[parts.length - 1] ? parts.filter(Boolean).join('/') : '';
 }
 
+/** What to look up for a link whose note was saved under its cleaned-up name. ./Name still asks for the root. */
+export function sanitizeLinkTarget(target: string): string {
+  const path = sanitizeLinkPath(target);
+  return path && parseNoteTarget(stripLinkFragment(target)).preferExact ? `./${path}` : path;
+}
+
 /**
  * Put a new note next to the open file, or at the vault root.
  * Older code always wrote into Memory/, which created a Memory folder in every vault.
