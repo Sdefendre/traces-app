@@ -342,6 +342,14 @@ async function runTool(executeTool: ExecuteTool, name: string, args: ToolArgs): 
   }
 }
 
+/** Say so when a reply ran out of tokens; tool calls in it are incomplete and were not run. */
+function withCutOffNotice(text: string, skippedTools: string[]): string {
+  const notice = skippedTools.length > 0
+    ? `Reply cut off at the length limit, so ${skippedTools.join(', ')} did not run. Try asking for it in smaller parts.`
+    : 'Reply cut off at the length limit.';
+  return text ? `${text}\n\n[${notice}]` : `[${notice}]`;
+}
+
 // Anthropic Claude (agentic tool loop)
 
 export async function runAnthropicChat(
@@ -404,13 +412,17 @@ export async function runAnthropicChat(
       continue;
     }
 
-    const blocks: Array<{ type?: string; text?: unknown }> = Array.isArray(data.content)
+    const blocks: Array<{ type?: string; text?: unknown; name?: string }> = Array.isArray(data.content)
       ? data.content
       : [];
     const text = blocks
       .filter((b): b is { type: string; text: string } => b.type === 'text' && typeof b.text === 'string')
       .map((b) => b.text)
       .join('');
+    if (data.stop_reason === 'max_tokens' || data.stop_reason === 'model_context_window_exceeded') {
+      const skipped = blocks.flatMap((b) => (b.type === 'tool_use' && b.name ? [b.name] : []));
+      return { message: withCutOffNotice(text, skipped), toolCalls };
+    }
     return { message: text || 'No response from Claude', toolCalls };
   }
 
@@ -474,6 +486,10 @@ async function runOpenAICompatibleChat(
       continue;
     }
 
+    if (choice.finish_reason === 'length') {
+      const skipped = (choice.message?.tool_calls ?? []).map((tc) => tc.function.name);
+      return { message: withCutOffNotice(choice.message?.content ?? '', skipped), toolCalls };
+    }
     return { message: choice.message?.content ?? `No response from ${emptyReplyName}`, toolCalls };
   }
 
