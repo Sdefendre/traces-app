@@ -166,6 +166,42 @@ async function verifyIpcIterationLimit() {
   });
 }
 
+async function verifyCutOffReplies() {
+  const executeTool = async () => assert.fail('a cut-off tool call must not run');
+  const skipped =
+    '[Reply cut off at the length limit, so write_file did not run. Try asking for it in smaller parts.]';
+  const args = '{"path":"Long.md","content":"# Lo';
+  const openAI = (content: string | null, tool_calls?: unknown[]) =>
+    Response.json({ choices: [{ finish_reason: 'length', message: { role: 'assistant', content, tool_calls } }] });
+  await withFetch(
+    [
+      openAI(null, [{ id: 'call_1', function: { name: 'write_file', arguments: args } }]),
+      openAI('Half an ans'),
+    ],
+    async () => {
+      const cut = await runOpenAIChat({ ...options, apiKey, executeTool });
+      assert.deepEqual(cut, { message: skipped, toolCalls: [] });
+      const text = await runOpenAIChat({ ...options, apiKey, executeTool });
+      assert.equal(text.message, 'Half an ans\n\n[Reply cut off at the length limit.]');
+    },
+  );
+
+  const intro = { type: 'text', text: "I'll write that note now." };
+  const write = { type: 'tool_use', id: 'toolu_1', name: 'write_file', input: { path: 'Long.md' } };
+  await withFetch(
+    [
+      Response.json({ stop_reason: 'max_tokens', content: [intro, write] }),
+      Response.json({ stop_reason: 'model_context_window_exceeded', content: [intro] }),
+    ],
+    async () => {
+      const cut = await runAnthropicChat({ ...options, apiKey, executeTool });
+      assert.deepEqual(cut, { message: `${intro.text}\n\n${skipped}`, toolCalls: [] });
+      const text = await runAnthropicChat({ ...options, apiKey, executeTool });
+      assert.equal(text.message, `${intro.text}\n\n[Reply cut off at the length limit.]`);
+    },
+  );
+}
+
 async function verifyXAI() {
   const url = new URL('/v1/chat/completions', 'https://api.x.ai');
   // Call the actual route with no body key to exercise dispatch and the environment fallback.
@@ -447,6 +483,7 @@ async function verifyVaultTools() {
 async function main() {
   await verifyOpenAI();
   await verifyIpcIterationLimit();
+  await verifyCutOffReplies();
   await verifyXAI();
   await verifyOllama();
   await verifyOllamaEndpointPrecedence();

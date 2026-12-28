@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createUIStore } from '../src/stores/create-ui-store';
-import { createFolder, listFolders, setVaultRoot } from '../main/ipc/file-system';
+import { createFile, createFolder, listFiles, listFolders, setVaultRoot } from '../main/ipc/file-system';
 
 const store = createUIStore();
 
@@ -81,6 +81,14 @@ async function verifyEmptyFolders() {
     await fs.mkdir(path.join(tmpVault, 'node_modules'), { recursive: true });
     const folders = await listFolders();
     assert.deepEqual(folders, ['EmptyTop', 'Parent', 'Parent/EmptyNested']);
+
+    // A note in a folder the vault never lists could not be opened again.
+    for (const hidden of ['Google-Drive/Plan.md', 'Parent/node_modules/Plan.md']) {
+      await assert.rejects(createFile(hidden, '# Plan'), /does not show notes in/, hidden);
+      await assert.rejects(fs.access(path.join(tmpVault, hidden)), hidden);
+    }
+    await createFile('Parent/Plan.md', '# Plan');
+    assert.deepEqual(await listFiles(), ['Parent/Plan.md']);
   } finally {
     await fs.rm(tmpVault, { recursive: true, force: true });
   }

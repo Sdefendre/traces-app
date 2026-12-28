@@ -89,6 +89,9 @@ export async function writeFile(filePath: string, content: string): Promise<void
 
 /** Create a new note. Fails if that file already exists, so a new note cannot erase an old one. */
 export async function createFile(filePath: string, content = ''): Promise<void> {
+  // The vault never lists these folders, so a note made there could not be opened again.
+  const hidden = normalizeRelativePath(filePath).split('/').find((part) => IGNORE_DIRS.includes(part));
+  if (hidden) throw new Error(`Traces does not show notes in ${hidden}, so it can't create one there.`);
   const index = currentIndex(vaultRoot);
   const resolved = await safePath(filePath);
   await fs.mkdir(path.dirname(resolved), { recursive: true });

@@ -1,4 +1,10 @@
-import { basenameWithoutExt, parseNoteTarget, sanitizeNoteName, stripLinkFragment } from './paths';
+import {
+  basenameWithoutExt,
+  buildNewNotePath,
+  sanitizeLinkPath,
+  sanitizeLinkTarget,
+  stripLinkFragment,
+} from './paths';
 import { resolveNotePath } from './webmcp-notes';
 import { parseWikiLink } from './wiki-link';
 
@@ -20,7 +26,10 @@ export function resolveWikiLinkTarget(files: string[], rawTarget: string): WikiL
   // A note may really be named "A#B", so only treat #... as a heading when that fails.
   const full = resolveNotePath(files, target);
   if (full.candidates.length > 0) return full;
-  return resolveNotePath(files, stripLinkFragment(target));
+  const named = resolveNotePath(files, stripLinkFragment(target));
+  if (named.candidates.length > 0) return named;
+  // [[What next?]] is saved as "What next.md", so look for that name too.
+  return resolveNotePath(files, sanitizeLinkTarget(target));
 }
 
 /**
@@ -38,12 +47,16 @@ export function wikiLinkSearchName({ candidates }: WikiLinkResolution): string {
   return basenameWithoutExt(candidates[0] ?? '');
 }
 
-/** Drop the ./ lookup hint and #heading when creating a missing note. */
-export function wikiLinkNoteName(rawTarget: string): string {
-  return parseNoteTarget(stripLinkFragment(parseWikiLink(rawTarget).target)).path;
-}
-
-/** Strip characters that are illegal in file names before creating a note from a link. */
-export function sanitizeNoteTitle(target: string): string {
-  return sanitizeNoteName(wikiLinkNoteName(target));
+/**
+ * Where to create the note a missing link names, or null when no usable name is left.
+ * [[Folder/Note]] names a path from the vault root; a bare name goes next to the open file.
+ */
+export function newNoteForLink(
+  rawTarget: string,
+  activeFile: string | null
+): { path: string; title: string } | null {
+  const linkPath = sanitizeLinkPath(parseWikiLink(rawTarget).target);
+  if (!linkPath) return null;
+  const path = buildNewNotePath(linkPath, linkPath.includes('/') ? null : activeFile);
+  return { path, title: basenameWithoutExt(path) };
 }
