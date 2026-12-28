@@ -2,7 +2,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import { getCategoryForPath } from '../../shared/vault-categories';
 import { realpathInsideRoot } from '../../shared/vault-guard';
-import { basenameWithoutExt, normalizeRelativePath, parseNoteTarget } from '../../shared/paths';
+import { basenameWithoutExt, normalizeRelativePath, parseNoteTarget, stripLinkFragment } from '../../shared/paths';
 
 export interface GraphNode {
   id: string;
@@ -29,9 +29,15 @@ const WIKI_LINK_REGEX = /\[\[([^\]|]+)(?:\|[^\]]+)?\]\]/g;
 
 function stripCodeForWikiLinks(markdown: string): string {
   // Strip fenced code blocks (``` or ~~~) first, then inline code spans (`...`).
+  // A backtick fence cannot have backticks in its info string (```code``` is inline),
+  // and an inline span cannot cross a blank line, so a stray backtick stays harmless.
   return markdown
-    .replace(/(^|\n)[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:\n[ \t]*\2[ \t]*(?=\n|$)|$)/g, '$1')
-    .replace(/(`+)([\s\S]*?)\1/g, '');
+    .replace(/\r\n?/g, '\n')
+    .replace(
+      /(^|\n)[ \t]*(`{3,}(?=[^`\n]*\n)|~{3,})[^\n]*\n(?:(?:[\s\S]*?\n)??[ \t]*\2[ \t]*(?=\n|$)|[\s\S]*$)/g,
+      '$1',
+    )
+    .replace(/(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\1(?!`)/g, '');
 }
 
 function fileId(filePath: string): string {
@@ -72,7 +78,7 @@ export interface NoteMetadata {
 }
 
 export function parseNote(content: string): NoteMetadata {
-  const targets = Array.from(stripCodeForWikiLinks(content).matchAll(WIKI_LINK_REGEX), m => m[1].trim());
+  const targets = Array.from(stripCodeForWikiLinks(content).matchAll(WIKI_LINK_REGEX), m => m[1].replace(/\\$/, '').trim());
   return { fileSize: content.length, targets };
 }
 
@@ -133,9 +139,17 @@ export function buildGraph(
     }
   }
 
+  /** Match the editor: a note may be named "A#B", otherwise #... points at a heading. */
   function resolveLink(rawTarget: string): string | null {
-    const { path: asPath, withExt, preferExact } = parseNoteTarget(rawTarget.split('#')[0]);
-    if (!asPath) return null;
+    const full = resolveTarget(rawTarget);
+    // Several notes share the full name: the link is ambiguous, not a note "A".
+    if (full.id || full.ambiguous) return full.id;
+    return resolveTarget(stripLinkFragment(rawTarget)).id;
+  }
+
+  function resolveTarget(target: string): { id: string | null; ambiguous: boolean } {
+    const { path: asPath, withExt, preferExact } = parseNoteTarget(target);
+    if (!asPath) return { id: null, ambiguous: false };
     // Only explicit paths can prefer a root file over other notes of the same name.
     if (preferExact) {
       const exact =
@@ -144,15 +158,15 @@ export function buildGraph(
         lowerPathToId.get(asPath.toLowerCase()) ??
         lowerPathToId.get(withExt.toLowerCase()) ??
         null;
-      if (exact || asPath.includes('/')) return exact;
+      if (exact || asPath.includes('/')) return { id: exact, ambiguous: false };
     }
 
     const matches = pathsByName.get(basenameWithoutExt(asPath).toLowerCase()) ?? [];
     // Two notes can share a name. Don't guess which one the link means.
     if (matches.length === 1) {
-      return pathToId.get(matches[0]) ?? null;
+      return { id: pathToId.get(matches[0]) ?? null, ambiguous: false };
     }
-    return null;
+    return { id: null, ambiguous: matches.length > 1 };
   }
 
   // Re-resolve targets when the path set changes, including basename collisions.

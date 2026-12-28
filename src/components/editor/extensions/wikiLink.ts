@@ -7,6 +7,7 @@ import {
 } from '@codemirror/view';
 import { RangeSetBuilder } from '@codemirror/state';
 import { useVaultStore } from '@/stores/vault-store';
+import { parseWikiLink } from '@/lib/wiki-link';
 import { resolveWikiLink } from '@/lib/wiki-links';
 
 const WIKI_LINK_RE = /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g;
@@ -137,8 +138,7 @@ function buildDecorations(view: EditorView): DecorationSet {
 
       const from = line.from + matchStart;
       const to = line.from + matchEnd;
-      const target = match[1].trim();
-      const display = match[2]?.trim() || target;
+      const { target, display } = parseWikiLink(match[0].slice(2, -2));
 
       // Don't replace if cursor is inside the link
       const sel = view.state.selection.main;

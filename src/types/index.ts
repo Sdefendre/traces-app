@@ -31,6 +31,8 @@ export interface EditorTab {
   path: string;
   name: string;
   content: string;
+  /** Heading at open, external reload, or the last completed rename. */
+  syncedTitle: string | null;
   isDirty: boolean;
   /** Set when a save-on-close attempt fails; cleared on edit or successful save. */
   saveError?: string | null;

@@ -20,7 +20,8 @@ export function noteToolFinished(batch: VoiceToolBatch, sendResponse: () => void
 }
 
 export function noteResponseDone(batch: VoiceToolBatch, sendResponse: () => void) {
-  batch.responseDone = true;
+  // A reply without tools must not count as "done" for the next reply's tools.
+  batch.responseDone = batch.hadTool;
   continueVoiceResponse(batch, sendResponse);
 }
 

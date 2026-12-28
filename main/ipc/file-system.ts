@@ -1,3 +1,4 @@
+import type { Dirent } from 'fs';
 import fs from 'fs/promises';
 import path from 'path';
 import { isMarkdownFile } from '../../shared/paths';
@@ -21,12 +22,26 @@ async function safePath(filePath: string): Promise<string> {
   return realpathInsideRoot(vaultRoot, filePath);
 }
 
+/**
+ * One locked or just-deleted subfolder must not stop the whole vault from loading.
+ * An unreadable vault root is still an error.
+ */
+async function readVaultDir(dir: string): Promise<Dirent[]> {
+  try {
+    return await fs.readdir(dir, { withFileTypes: true });
+  } catch (err) {
+    if (dir === vaultRoot) throw err;
+    console.warn(`Skipping unreadable folder: ${err instanceof Error ? err.message : String(err)}`);
+    return [];
+  }
+}
+
 export async function listVaultEntries(): Promise<{ files: string[]; folders: string[] }> {
   const files: string[] = [];
   const folders: string[] = [];
 
   async function walk(dir: string) {
-    const entries = await fs.readdir(dir, { withFileTypes: true });
+    const entries = await readVaultDir(dir);
     const subdirs: string[] = [];
     for (const entry of entries) {
       if (entry.name.startsWith('.') || IGNORE_DIRS.includes(entry.name)) {

@@ -13,6 +13,7 @@ import {
   dirnameRelative,
   normalizeRelativePath,
   noteTitleFromName,
+  sanitizeNoteName,
 } from '@/lib/paths';
 import { clearPendingRename, markPendingRename } from '@/lib/pending-renames';
 import { Button } from '@/components/ui/button';
@@ -21,8 +22,8 @@ import { ChevronLeft, FolderOpen, FolderPlus, Plus, SearchX } from 'lucide-react
 function sanitizeFolderPath(raw: string): string {
   return raw
     .split(/[/\\]+/)
-    .map((segment) => segment.replace(/[<>:"|?*]/g, '').trim())
-    .filter((segment) => segment.length > 0 && segment !== '.' && segment !== '..')
+    .map(sanitizeNoteName)
+    .filter((segment) => segment.length > 0)
     .join('/');
 }
 
@@ -136,7 +137,7 @@ export function FileTree() {
       cancelCreateNote();
       return;
     }
-    const title = noteTitleFromName(newFileName).replace(/[<>:"/\\|?*]/g, '').trim();
+    const title = sanitizeNoteName(noteTitleFromName(newFileName));
     if (!title) {
       cancelCreateNote();
       return;
@@ -188,7 +189,7 @@ export function FileTree() {
 
   const handleCommitRename = useCallback(
     async (oldPath: string, rawNewName: string) => {
-      const sanitized = noteTitleFromName(rawNewName).replace(/[<>:"/\\|?*]/g, '').trim();
+      const sanitized = sanitizeNoteName(noteTitleFromName(rawNewName));
       const normalizedOld = normalizeRelativePath(oldPath);
       const currentName = basenameWithoutExt(normalizedOld);
       if (!sanitized || sanitized === currentName) {
@@ -347,7 +348,7 @@ export function FileTree() {
             value={newFileName}
             onChange={(e) => setNewFileName(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') void handleCreate();
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing) void handleCreate();
               if (e.key === 'Escape') cancelCreateNote();
             }}
             autoFocus
@@ -373,7 +374,7 @@ export function FileTree() {
             value={newFolderName}
             onChange={(e) => setNewFolderName(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') void handleCreateFolder();
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing) void handleCreateFolder();
               if (e.key === 'Escape') cancelCreateFolder();
             }}
             autoFocus

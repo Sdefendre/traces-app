@@ -176,7 +176,11 @@ function clearFlushTimer() {
 
 /** Ask the window to write unsaved notes, then quit or close. */
 function requestFlush(purpose: 'quit' | 'close') {
-  if (flushPurpose) return;
+  if (flushPurpose) {
+    // Cmd+Q while a window close is still saving: finish as a quit.
+    if (purpose === 'quit') flushPurpose = 'quit';
+    return;
+  }
   const win = mainWindow;
   if (!win || win.isDestroyed()) {
     finishFlush(true);

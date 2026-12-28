@@ -141,6 +141,7 @@ export function FileTreeItem({
           onBlur={submitRename}
           onKeyDown={(e) => {
             e.stopPropagation();
+            if (e.nativeEvent.isComposing) return;
             if (e.key === 'Enter') {
               e.preventDefault();
               submitRename();

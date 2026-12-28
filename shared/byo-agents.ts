@@ -151,6 +151,8 @@ export function buildByoPrompt(input: {
   messages: { role: string; content: string }[];
 }): string {
   const lines = [
+    // The CLIs parse a prompt that starts with "-" (e.g. a bullet list) as a flag.
+    'System instructions:',
     input.systemPrompt.trim(),
     '',
     'You are running as a bring-your-own agent inside Traces.',
@@ -175,10 +177,12 @@ export function buildChatArgs(input: {
   if (input.id === 'codex') {
     return [
       'exec',
-      '--ask-for-approval',
-      'never',
       '--sandbox',
       'workspace-write',
+      // Vaults are usually not git repos, and exec has no --ask-for-approval flag.
+      '--skip-git-repo-check',
+      '-c',
+      'approval_policy=never',
       input.prompt,
     ];
   }
@@ -210,23 +214,16 @@ export function extractAssistantText(stdout: string): string {
   const fromObject = extractFromUnknown(asJson);
   if (fromObject) return fromObject;
 
-  let lastFromNdjson = '';
-  for (const line of trimmed.split('\n')) {
-    const parsed = tryParseJson(line.trim());
-    const text = extractFromUnknown(parsed);
-    if (text) lastFromNdjson = text;
-  }
-  if (lastFromNdjson) return lastFromNdjson;
+  // An event stream ends with a JSON line. Anything else is a plain reply, which may
+  // itself contain [[links]] or JSON snippets, so return it untouched.
+  const lines = trimmed.split('\n').map((line) => line.trim());
+  if (tryParseJson(lines[lines.length - 1]) === null) return trimmed;
 
-  const plain = trimmed
-    .split('\n')
-    .filter((line) => {
-      const value = line.trim();
-      return value && !value.startsWith('{') && !value.startsWith('[');
-    })
-    .join('\n')
-    .trim();
-  return plain || trimmed;
+  for (const line of lines.reverse()) {
+    const text = extractFromUnknown(tryParseJson(line));
+    if (text) return text;
+  }
+  return trimmed;
 }
 
 function firstUsefulLine(text: string): string {

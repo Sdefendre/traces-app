@@ -5,5 +5,7 @@ export {
   basenameWithoutExt,
   dirnameRelative,
   noteTitleFromName,
+  sanitizeNoteName,
+  stripLinkFragment,
   buildNewNotePath,
 } from '../../shared/paths';

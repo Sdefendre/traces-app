@@ -39,6 +39,19 @@ export function noteTitleFromName(name: string): string {
 }
 
 /**
+ * Strip characters that are illegal in file names, plus leading dots:
+ * the vault hides dotfiles, so a note named ".foo" would vanish from the app.
+ */
+export function sanitizeNoteName(name: string): string {
+  return name.replace(/[<>:"/\\|?*]/g, '').replace(/^[\s.]+/, '').trim();
+}
+
+/** `Note#Heading` → `Note`. A trailing `#` stays, so a note called "C#" still works. */
+export function stripLinkFragment(target: string): string {
+  return target.replace(/#.+$/, '').trim();
+}
+
+/**
  * Put a new note next to the open file, or at the vault root.
  * Older code always wrote into Memory/, which created a Memory folder in every vault.
  */

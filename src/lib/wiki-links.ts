@@ -1,4 +1,4 @@
-import { parseNoteTarget } from './paths';
+import { basenameWithoutExt, parseNoteTarget, sanitizeNoteName, stripLinkFragment } from './paths';
 import { resolveNotePath } from './webmcp-notes';
 import { parseWikiLink } from './wiki-link';
 
@@ -17,7 +17,10 @@ export interface WikiLinkResolution {
 export function resolveWikiLinkTarget(files: string[], rawTarget: string): WikiLinkResolution {
   const { target } = parseWikiLink(rawTarget);
   if (!target) return { path: null, candidates: [] };
-  return resolveNotePath(files, target);
+  // A note may really be named "A#B", so only treat #... as a heading when that fails.
+  const full = resolveNotePath(files, target);
+  if (full.candidates.length > 0) return full;
+  return resolveNotePath(files, stripLinkFragment(target));
 }
 
 /**
@@ -30,12 +33,17 @@ export function resolveWikiLink(files: string[], rawTarget: string): string | nu
   return path ?? candidates[0] ?? null;
 }
 
-/** Use the note name without the ./ lookup hint for Files search and creation. */
+/** All ambiguous candidates share a basename. Only a literal match keeps the #. */
+export function wikiLinkSearchName({ candidates }: WikiLinkResolution): string {
+  return basenameWithoutExt(candidates[0] ?? '');
+}
+
+/** Drop the ./ lookup hint and #heading when creating a missing note. */
 export function wikiLinkNoteName(rawTarget: string): string {
-  return parseNoteTarget(parseWikiLink(rawTarget).target).path;
+  return parseNoteTarget(stripLinkFragment(parseWikiLink(rawTarget).target)).path;
 }
 
 /** Strip characters that are illegal in file names before creating a note from a link. */
 export function sanitizeNoteTitle(target: string): string {
-  return wikiLinkNoteName(target).replace(/[<>:"/\\|?*]/g, '').trim();
+  return sanitizeNoteName(wikiLinkNoteName(target));
 }

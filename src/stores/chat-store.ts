@@ -14,6 +14,13 @@ export interface ChatMessage {
   source?: 'voice';
 }
 
+/** Turns to send to a provider. Voice tool-only messages have no text, and some APIs reject empty turns. */
+export function toRequestMessages(messages: ChatMessage[]): { role: string; content: string }[] {
+  return messages
+    .filter((message) => message.content.trim().length > 0)
+    .map(({ role, content }) => ({ role, content }));
+}
+
 export interface ChatState {
   messages: ChatMessage[];
   error: string | null;

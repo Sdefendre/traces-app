@@ -50,7 +50,7 @@ export function getCategoryForPath(filePath: string): string {
 /** Deterministic vibrant color for both built-in and arbitrary folder categories. */
 export function getCategoryColor(category: string): string {
   const key = category.trim().toLowerCase();
-  if (key in BUILTIN_CATEGORY_COLORS) {
+  if (Object.prototype.hasOwnProperty.call(BUILTIN_CATEGORY_COLORS, key)) {
     return BUILTIN_CATEGORY_COLORS[key as BuiltinCategory];
   }
   if (key === 'notes' || !key) {

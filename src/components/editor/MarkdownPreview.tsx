@@ -100,12 +100,13 @@ export function renderMarkdown(source: string, resolve: WikiResolver): string {
 
     // Numbered lists ("1. item") without requiring a preceding blank line
     if (/^\d+\. /.test(trimmed)) {
+      const start = Number.parseInt(trimmed, 10);
       const items: string[] = [];
       while (i < lines.length && /^\d+\. /.test(lines[i].trim())) {
         items.push(`<li>${applyInline(lines[i].trim().replace(/^\d+\.\s+/, ''))}</li>`);
         i++;
       }
-      rendered.push(`<ol class="md-list">${items.join('')}</ol>`);
+      rendered.push(`<ol class="md-list"${start === 1 ? '' : ` start="${start}"`}>${items.join('')}</ol>`);
       continue;
     }
 
@@ -154,7 +155,7 @@ function formatRichText(text: string, resolve: WikiResolver): string {
   // Parse wiki-links BEFORE bold/italic so targets/labels containing `*` are never
   // corrupted into <em> tags, while still allowing **[[Note]]** to render bold.
   const linkTokens: string[] = [];
-  let result = text.replace(/\[\[([^\]]+)\]\]/g, (_match, raw: string) => {
+  let result = text.replace(/\[\[([^\]<]+)\]\]/g, (_match, raw: string) => {
     const { target, display } = parseWikiLink(unescapeEntities(raw));
     const safeTarget = escapeAttr(target);
     const label = escapeAttr(display);
@@ -174,12 +175,17 @@ function formatRichText(text: string, resolve: WikiResolver): string {
 }
 
 function applyInlineWith(text: string, resolve: WikiResolver): string {
-  const withCode = text.replace(/`([^`]+)`/g, '<code class="md-inline-code">$1</code>');
-  // Leave wiki text inside inline code as plain code. Don't turn it into a link.
-  return withCode
-    .split(/(<code class="md-inline-code">[\s\S]*?<\/code>)/)
-    .map((part) => (part.startsWith('<code') ? part : formatRichText(part, resolve)))
-    .join('');
+  // Swap code spans for tokens so their text is left alone (no links or emphasis inside
+  // code) while emphasis around them, like **`code`**, still renders.
+  const codeTokens: string[] = [];
+  const withTokens = text.replace(/`([^`]+)`/g, (_match, code: string) => {
+    codeTokens.push(`<code class="md-inline-code">${code}</code>`);
+    return `<code-${codeTokens.length - 1}>`;
+  });
+  return formatRichText(withTokens, resolve).replace(
+    /<code-(\d+)>/g,
+    (_match, idx: string) => codeTokens[Number(idx)] ?? '',
+  );
 }
 
 export function MarkdownPreview({ content, editorLightMode }: MarkdownPreviewProps) {
